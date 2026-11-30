@@ -35,17 +35,23 @@ from [Releases](https://github.com/brettinternet/tell/releases):
 grep '  tell-vX.Y.Z-macos-arm64.tar.gz$' checksums.txt | shasum -a 256 -c -
 tar -xzf tell-vX.Y.Z-macos-arm64.tar.gz
 install -m 755 bin/tell ~/.local/bin/tell
+ditto Tell.app ~/Applications/Tell.app   # macOS only
 tell --version   # tell 0.18.2 (47b389f, built 2026-10-16T21:43:17Z)
 ```
 
-Checksums detect corruption, not publisher identity. Windows is not supported.
+Checksums detect corruption, not publisher identity. On macOS, `bin/tell` and
+Tell.app are Developer ID signed and notarized. Windows is not supported.
+
+macOS archives include Tell.app, which posts desktop notifications as **Tell**
+with [click actions](docs/design.md#click-actions). Homebrew and mise keep it
+beside `tell`, where Tell finds it; the first notification asks for permission.
 
 Optional routes need their own executable on PATH:
 
 | Route | Needs |
 | --- | --- |
 | stderr | nothing |
-| desktop | `osascript` or Tell.app from `task macos:install` (macOS), or `notify-send` + desktop D-Bus (Linux; `task linux:install` adds click actions on GNOME) |
+| desktop | Tell.app or `osascript` (macOS), or `notify-send` + desktop D-Bus (Linux; `task linux:install` adds click actions on GNOME) |
 | alert | `osascript` (macOS) or `notify-send` 0.7.10+ and `gdbus` (Linux) |
 | apprise | `apprise` and its own config |
 | shoutrrr | nothing (built in); URLs in an env var you name |

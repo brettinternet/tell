@@ -38,31 +38,71 @@ VERSION=v1.0.0 BUILD_COMMIT="$(git rev-parse HEAD)" BUILD_TIME=2026-10-16T00:00:
 ```text
 dist/release/v1.0.0/
 ├── checksums.txt
-├── tell-v1.0.0-linux-arm64.tar.gz    # each contains only bin/tell
+├── tell-v1.0.0-linux-arm64.tar.gz    # bin/tell
 ├── tell-v1.0.0-linux-x64.tar.gz
-├── tell-v1.0.0-macos-arm64.tar.gz
+├── tell-v1.0.0-macos-arm64.tar.gz    # bin/tell and universal Tell.app
 └── tell-v1.0.0-macos-x64.tar.gz
 ```
 
-Run from a clean checkout on Linux or macOS. `VERSION` must be a stable
-`vX.Y.Z` (no prereleases). The task cross-compiles with CGO off and
-`-trimpath`, verifies checksums and layout, and runs the host binary to check
-its version metadata. It does not run the other architectures.
+Run from a clean checkout on macOS; Tell.app only builds there. `VERSION` must
+be a stable `vX.Y.Z` (no prereleases). The task builds a universal Tell.app
+stamped with the version, cross-compiles `tell` with CGO off and `-trimpath`,
+verifies checksums and layout, and runs the host binary to check its version
+metadata. It does not run the other architectures. Without
+`DEVELOPER_ID_IDENTITY`, Tell.app is ad-hoc signed and the `tell` binaries are
+left as the Go linker signed them; no credentials are needed.
 
-Before authorizing a release, run `task ci`, `task cli:package`, and
-`actionlint .github/workflows/release.yaml`. None publishes.
+### Signing and notarization
 
-On a version-tag push, the release workflow:
+The release workflow sets `DEVELOPER_ID_IDENTITY` to
+`Developer ID Application: Brett Gardiner (4NQM9EVPZ3)`. With it set,
+`task cli:package` also requires `NOTARY_KEY_PATH`, `NOTARY_KEY_ID`, and
+`NOTARY_ISSUER_ID`, and fails unless:
+
+- Tell.app and both darwin `tell` binaries are signed by that identity with the hardened runtime and a secure timestamp;
+- one notary submission of all three is `Accepted` (otherwise it prints the `notarytool log`);
+- Tell.app is stapled, `codesign --verify --deep --strict` passes, and `spctl` reports `source=Notarized Developer ID`;
+- each binary's notarization ticket is found online (a bare Mach-O cannot be stapled).
+
+The `release` GitHub environment holds the secrets:
+
+| Secret | Value |
+| --- | --- |
+| `DEVELOPER_ID_P12_BASE64` | base64 Developer ID Application certificate and private key (`.p12`) |
+| `DEVELOPER_ID_P12_PASSWORD` | its export password |
+| `NOTARY_KEY_P8_BASE64` | base64 App Store Connect API key (`.p8`) |
+| `NOTARY_KEY_ID` | that key's ID |
+| `NOTARY_ISSUER_ID` | its issuer ID |
+
+`scripts/signing.sh import` puts the certificate in a job keychain with a
+random password, adds no trust, confirms the identity with
+`security find-identity -v -p codesigning`, and writes the notary key under
+`$RUNNER_TEMP` with umask 077; an `always()` step runs `cleanup` to remove both.
+The environment's deployment rules must allow `main` (the credential check)
+and `v*` tags (releases).
+
+### Releasing
+
+Before tagging, run `task ci`, `task cli:package`, and
+`actionlint .github/workflows/release.yaml`, then check the release
+credentials without building or submitting anything:
+
+```sh
+gh workflow run release.yaml --ref main
+gh run watch --exit-status   # pick the release run
+```
+
+None publishes. On a version-tag push, the release workflow, on macOS:
 
 1. waits for that commit's `ci.yaml` run to pass;
-2. builds and checks the archives;
+2. imports the signing credentials, then builds, signs, notarizes, and checks the archives;
 3. creates a GitHub Release with git-cliff notes, archives, checksums, and a full `CHANGELOG.md`, never overwriting an existing release;
-4. installs latest with mise's GitHub backend on all four platforms, in fresh directories, and checks the version.
+4. installs latest with mise's GitHub backend on all four platforms, in fresh directories, and checks the version and, on macOS, that `tell doctor --via desktop` finds the bundled Tell.app.
 
 Step 4 runs after publication and cannot roll it back; check its matrix results.
 Actions are SHA-pinned and only the publishing job can write contents. The
 [Homebrew tap](https://github.com/brettinternet/homebrew-tap) picks up new
-releases every six hours.
+releases every six hours and installs Tell.app into the keg beside `bin/tell`.
 
 ### Changelog
 
@@ -83,7 +123,7 @@ changes (`git-cliff --current --strip header`).
 | `internal/listen` | Slack and GitHub sources, admission/dedup, actions, output, recovery |
 | `internal/mcp` | MCP stdio tools over the shared config and delivery operations |
 | `integration/` | built-binary smoke tests (`smoke` build tag) |
-| `scripts/` | development checks |
+| `scripts/` | development checks, release packaging and signing |
 | `backlog/` | the work queue (native `bl`) |
 
 Providers are plain subprocess adapters, not SDKs, plugins, or an interface

@@ -314,3 +314,56 @@ func TestDesktopHelper(t *testing.T) {
 		}
 	}
 }
+
+// Release installs reach Tell.app only through the resolved tell executable:
+// mise and Homebrew put a symlink on PATH, so an unresolved path would fall
+// back to osascript. A source install in ~/Applications still wins.
+func TestFindDesktopHelper(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir()) // macOS: /var -> /private/var
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, archive, shims := filepath.Join(dir, "home"), filepath.Join(dir, "installs", "v1"), filepath.Join(dir, "shims")
+	app := func(root string, mode os.FileMode) string {
+		path := filepath.Join(root, "Tell.app", "Contents", "MacOS", "Tell")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	if err := os.MkdirAll(filepath.Join(archive, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archive, "bin", "tell"), nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(shims, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shim := filepath.Join(shims, "tell")
+	if err := os.Symlink(filepath.Join(archive, "bin", "tell"), shim); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := findDesktopHelper(home, shim); got != "" {
+		t.Fatalf("no Tell.app: %q", got)
+	}
+	app(archive, 0o600)
+	if got := findDesktopHelper(home, shim); got != "" {
+		t.Fatalf("non-executable Tell.app: %q", got)
+	}
+	bundled := app(archive, 0o700)
+	if got := findDesktopHelper(home, shim); got != bundled {
+		t.Fatalf("archive Tell.app through symlink: %q", got)
+	}
+	installed := app(filepath.Join(home, "Applications"), 0o700)
+	if got := findDesktopHelper(home, shim); got != installed {
+		t.Fatalf("~/Applications must win: %q", got)
+	}
+}

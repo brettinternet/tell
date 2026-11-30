@@ -303,7 +303,7 @@ It checks each selected notify step, other explicitly configured routes
 | Route | Check | Does not verify |
 | --- | --- | --- |
 | stderr | nothing | — |
-| desktop | provider (`tell-app` when `~/Applications/Tell.app` is installed, else `osascript` or `notify-send` on PATH); Tell.app notification `permission` (`denied` is `permission_denied`); screen unlocked and session active ([presence](design.md#desktop-delivery)), unknown counts as ready | osascript permissions, D-Bus, Focus/Do Not Disturb, display sleep, banners |
+| desktop | provider (`tell-app` when [Tell.app](design.md#desktop-delivery) is found, else `osascript` or `notify-send` on PATH); Tell.app notification `permission` (`denied` is `permission_denied`); screen unlocked and session active ([presence](design.md#desktop-delivery)), unknown counts as ready | osascript permissions, D-Bus, Focus/Do Not Disturb, display sleep, banners |
 | alert | as desktop; on Linux also `gdbus` and `notify-send --version` 0.7.10+ (`unsupported_provider_version`) | GUI session reachability (ssh), D-Bus action support |
 | command | executable resolves; never run | interpreter, its config |
 | apprise | `apprise --dry-run` matches ≥1 service | credentials, reachability |

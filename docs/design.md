@@ -290,7 +290,7 @@ emergency Pushover results add `receipt`, the only provider value Tell returns.
 
 | Platform | Runs | Type |
 | --- | --- | --- |
-| macOS with Tell.app | `~/Applications/Tell.app/Contents/MacOS/Tell post`; title, body, project thread, sound, and [click actions](#click-actions) as JSON on stdin | `failure` → default sound, else silent |
+| macOS with Tell.app | `Tell.app/Contents/MacOS/Tell post`; title, body, project thread, sound, and [click actions](#click-actions) as JSON on stdin | `failure` → default sound, else silent |
 | macOS | `osascript` with fixed AppleScript; title and body as argv | ignored |
 | Linux with the click helper on GNOME | `org.gtk.Notifications.AddNotification` over the session bus as `com.brettinternet.tell`; [click actions](#click-actions) as the default action target | `failure` → urgent, else normal |
 | Linux | `notify-send --urgency LEVEL -- TITLE BODY` | `failure` → critical, else normal |
@@ -300,16 +300,26 @@ Text is never interpolated into code. Linux services need the session D-Bus
 (`DBUS_SESSION_BUS_ADDRESS`), which Tell inherits but does not discover.
 
 osascript banners appear as **Script Editor**, and clicking one opens Script
-Editor. `task macos:install` builds Tell.app, a small ad-hoc signed Swift
-helper (`macos/TellNotifier/`, bundle ID `com.brettinternet.tell`), installs
-it to `~/Applications`, and opens it once so macOS asks for notification
-permission. With it installed, banners appear as **Tell** with Tell's icon,
-posted through UNUserNotificationCenter; the helper exits right after posting.
-Denied permission returns `not_sent/permission_denied` (exit 3), so a cascade
-moves on. Remove the app to return to osascript. `tell doctor --via desktop`
-shows `provider` (`tell-app`, `osascript`, `gtk-notifications`, or `notify-send`) and, for Tell.app,
-`permission` (`authorized`, `denied`, `not_determined`, `provisional`, or
-`unknown`) without posting.
+Editor. Tell.app is a small universal Swift helper (`macos/TellNotifier/`,
+bundle ID `com.brettinternet.tell`). Tell uses `~/Applications/Tell.app` first,
+then `Tell.app` beside `bin/` of the resolved `tell` executable, following
+symlinks, so mise and Homebrew installs find the copy from their release
+archive. Release copies are Developer ID signed, notarized, and stapled, and
+carry the release version as their bundle version, so Launch Services prefers
+the newest copy when a click relaunches the app. `task macos:install` builds an ad-hoc signed copy
+for a source checkout, installs it to `~/Applications`, and opens it once to
+request permission.
+
+With Tell.app, banners appear as **Tell** with Tell's icon, posted through
+UNUserNotificationCenter; the helper exits right after posting. Running it
+registers the bundle with Launch Services, and the first post asks for
+notification permission, so no setup step is needed; that first banner may be
+lost to the prompt. Denied permission returns `not_sent/permission_denied`
+(exit 3), so a cascade moves on. Without any Tell.app, Tell uses osascript.
+`tell doctor --via desktop` shows `provider` (`tell-app`, `osascript`,
+`gtk-notifications`, or `notify-send`) and, for Tell.app, `permission`
+(`authorized`, `denied`, `not_determined`, `provisional`, or `unknown`) without
+posting.
 
 Tell.app groups notifications by project: Tell sends the canonical project
 path as `thread`, and the helper sets it as the notification's

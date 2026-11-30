@@ -59,18 +59,35 @@ func notifyDesktop(ctx context.Context, timeout time.Duration, message Message, 
 	return NewResult(route, "accepted", "", "")
 }
 
-// desktopHelper returns the installed Tell.app executable, or "" when the
-// desktop route should use osascript. `task macos:install` installs it here.
+// desktopHelper returns the Tell.app executable, or "" when the desktop route
+// should use osascript.
 func desktopHelper(platform string) string {
-	home, err := os.UserHomeDir()
-	if platform != "darwin" || err != nil {
+	if platform != "darwin" {
 		return ""
 	}
-	path := filepath.Join(home, "Applications", "Tell.app", "Contents", "MacOS", "Tell")
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return ""
+	home, _ := os.UserHomeDir()
+	executable, _ := os.Executable()
+	return findDesktopHelper(home, executable)
+}
+
+// findDesktopHelper prefers ~/Applications/Tell.app (`task macos:install`),
+// then the release archive's Tell.app beside bin/ of the resolved tell, so
+// mise and Homebrew symlinks reach their install directory.
+func findDesktopHelper(home, executable string) string {
+	var roots []string
+	if home != "" {
+		roots = append(roots, filepath.Join(home, "Applications"))
 	}
-	return path
+	if resolved, err := filepath.EvalSymlinks(executable); executable != "" && err == nil {
+		roots = append(roots, filepath.Dir(filepath.Dir(resolved)))
+	}
+	for _, root := range roots {
+		path := filepath.Join(root, "Tell.app", "Contents", "MacOS", "Tell")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return path
+		}
+	}
+	return ""
 }
 
 // notifyDesktopHelper sends the message on stdin so it never appears in argv.
