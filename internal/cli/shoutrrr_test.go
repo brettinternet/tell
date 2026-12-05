@@ -109,6 +109,39 @@ func TestShoutrrrOutcomes(t *testing.T) {
 	}
 }
 
+// Multi-URL Shoutrrr sends must distinguish partial delivery from total failure
+// while keeping timeouts uncertain.
+func TestShoutrrrMultiURLPartialFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		status1, status2 int
+		delay2           time.Duration
+		code             int
+		outcome, reason  string
+	}{
+		{name: "partial failure", status1: 200, status2: 500, code: 4, outcome: "failed", reason: "partial"},
+		{name: "all fail", status1: 500, status2: 500, code: 4, outcome: "failed", reason: "provider_failure"},
+		{name: "one succeeds one times out", status1: 200, status2: 200, delay2: 5 * time.Second, code: 5, outcome: "uncertain", reason: "timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			environment(t)
+			url1, calls1, _ := webhook(t, tc.status1, 0)
+			url2, calls2, _ := webhook(t, tc.status2, tc.delay2)
+			t.Setenv("PHONE_URLS", url1+" "+url2)
+			writeUserConfig(t, "timeout: 500ms\nnotify:\n  via: shoutrrr\nshoutrrr:\n  urls_env: PHONE_URLS\n")
+			code, output, diagnostics := run("--json", "notify", "body-sentinel")
+			var result delivery.Result
+			if json.Unmarshal([]byte(output), &result) != nil || code != tc.code || result.Outcome != tc.outcome || result.Failure == nil || result.Failure.Reason != tc.reason {
+				t.Fatalf("multi-URL result: code=%d %s %s", code, output, diagnostics)
+			}
+			if calls1.Load() != 1 || calls2.Load() != 1 {
+				t.Fatalf("expected both URLs called once, got %d and %d", calls1.Load(), calls2.Load())
+			}
+			assertNoShoutrrrLeak(t, output, diagnostics)
+		})
+	}
+}
+
 // Shoutrrr is the built-in fallback for hosts without Apprise installed.
 func TestShoutrrrCascadeAfterMissingApprise(t *testing.T) {
 	environment(t)

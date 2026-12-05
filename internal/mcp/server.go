@@ -141,8 +141,11 @@ func NewServer(input config.Input, version string, stderr io.Writer) *protocol.S
 			return doctorFailureResult("config", "invalid_config", "could not load configuration; run tell config check")
 		}
 		// Level states urgency, not a destination, so it needs no agent_targets.
-		if level, ok := args["level"]; ok && cfg.SelectLevel(level) != nil {
-			return doctorFailureResult("usage", "invalid_level", "notification level must be low, normal, high, or critical")
+		if level, ok := args["level"]; ok {
+			if cfg.SelectLevel(level) != nil {
+				return doctorFailureResult("usage", "invalid_level", "notification level must be low, normal, high, or critical")
+			}
+			cfg.Notify.LevelSelected = true
 		}
 		routes := delivery.Doctor(ctx, cfg)
 		stepCount := len(cfg.Notify.Steps)

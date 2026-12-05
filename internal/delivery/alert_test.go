@@ -102,3 +102,51 @@ func TestAlertWaitOutsideTimeoutBudget(t *testing.T) {
 		t.Fatalf("bounded provider: %+v", result)
 	}
 }
+
+// Cancelling a Linux alert after notify-send prints the notification ID must
+// still close the persistent notification with a detached bounded context.
+func TestNotifyAlertLinuxClosesNotificationOnCancel(t *testing.T) {
+	dir := t.TempDir()
+	readyFile := filepath.Join(dir, "id-printed")
+	closedFile := filepath.Join(dir, "gdbus-args")
+	t.Setenv("PATH", dir)
+	notifySend := "#!/bin/sh\nprintf '42\\n'\n: > " + readyFile + "\n/bin/sleep 30\n"
+	gdbus := "#!/bin/sh\nprintf '%s\\000' \"$@\" > " + closedFile + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "notify-send"), []byte(notifySend), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "gdbus"), []byte(gdbus), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(readyFile); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	result := notifyAlertLinux(ctx, 2*time.Second, 30*time.Second, Message{Title: "Disk full", Body: "99%", Type: "failure"})
+	if result.Outcome != "uncertain" || resultReason(result) != "cancelled" {
+		t.Fatalf("expected uncertain/cancelled, got %+v", result)
+	}
+	data, err := os.ReadFile(closedFile)
+	if err != nil {
+		t.Fatalf("CloseNotification was not invoked on cancel: %v", err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+	want := []string{
+		"call", "--session",
+		"--dest", "org.freedesktop.Notifications",
+		"--object-path", "/org/freedesktop/Notifications",
+		"--method", "org.freedesktop.Notifications.CloseNotification",
+		"42",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("gdbus argv = %q, want %q", got, want)
+	}
+}

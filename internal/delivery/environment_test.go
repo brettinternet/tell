@@ -15,13 +15,16 @@ import (
 // (including urls_env: APPRISE_URLS) still receive their target URLs.
 func TestProviderSubprocessesStripOutboundSecrets(t *testing.T) {
 	dir := t.TempDir()
-	envDump := filepath.Join(dir, "env.txt")
+	envDir := filepath.Join(dir, "envs")
+	if err := os.Mkdir(envDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	cmdScript := filepath.Join(dir, "capture")
-	if err := os.WriteFile(cmdScript, []byte("#!/bin/sh\nenv > "+envDump+"\n"), 0o700); err != nil {
+	if err := os.WriteFile(cmdScript, []byte("#!/bin/sh\nenv > "+filepath.Join(envDir, "cmd.$$")+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	appriseScript := filepath.Join(dir, "apprise")
-	if err := os.WriteFile(appriseScript, []byte("#!/bin/sh\nenv > "+envDump+"\nprintf '1. service\\n'\n"), 0o700); err != nil {
+	if err := os.WriteFile(appriseScript, []byte("#!/bin/sh\nenv > "+filepath.Join(envDir, "apprise.$$")+"\nprintf '1. service\\n'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -54,23 +57,47 @@ func TestProviderSubprocessesStripOutboundSecrets(t *testing.T) {
 		},
 	}
 
-	readDump := func(t *testing.T) string {
+	clearDumps := func(t *testing.T) {
 		t.Helper()
-		data, err := os.ReadFile(envDump)
+		entries, err := os.ReadDir(envDir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(data)
+		for _, entry := range entries {
+			if err := os.Remove(filepath.Join(envDir, entry.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	readDumps := func(t *testing.T) string {
+		t.Helper()
+		entries, err := os.ReadDir(envDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) == 0 {
+			t.Fatal("no subprocess env dumps recorded")
+		}
+		var combined strings.Builder
+		for _, entry := range entries {
+			data, err := os.ReadFile(filepath.Join(envDir, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			combined.Write(data)
+		}
+		return combined.String()
 	}
 
 	t.Run("notify.command strips all configured secrets", func(t *testing.T) {
+		clearDumps(t)
 		cfg := baseCfg
 		cfg.Notify.Via = "command"
 		res := Notify(context.Background(), cfg, Message{Title: "t", Body: "b", Type: "info"}, &strings.Builder{})
 		if res.Outcome != "accepted" {
 			t.Fatalf("command notify failed: %+v", res)
 		}
-		got := readDump(t)
+		got := readDumps(t)
 		if !strings.Contains(got, "KEEP_ME=visible-value") {
 			t.Fatal("missing non-secret env var KEEP_ME")
 		}
@@ -85,6 +112,7 @@ func TestProviderSubprocessesStripOutboundSecrets(t *testing.T) {
 	})
 
 	t.Run("apprise with custom urls_env receives APPRISE_URLS and strips other secrets", func(t *testing.T) {
+		clearDumps(t)
 		cfg := baseCfg
 		cfg.Notify.Via = "apprise"
 		cfg.Notify.Steps = []config.NotifyStep{{Via: "apprise", UrlsEnv: "CUSTOM_APPRISE_URLS"}}
@@ -92,7 +120,7 @@ func TestProviderSubprocessesStripOutboundSecrets(t *testing.T) {
 		if res.Outcome != "accepted" {
 			t.Fatalf("apprise notify failed: %+v", res)
 		}
-		got := readDump(t)
+		got := readDumps(t)
 		if !strings.Contains(got, "APPRISE_URLS=mailto://user:pass@example.com") {
 			t.Fatal("apprise did not receive APPRISE_URLS")
 		}
@@ -104,6 +132,7 @@ func TestProviderSubprocessesStripOutboundSecrets(t *testing.T) {
 	})
 
 	t.Run("apprise with urls_env APPRISE_URLS keeps APPRISE_URLS and strips other secrets", func(t *testing.T) {
+		clearDumps(t)
 		cfg := baseCfg
 		cfg.Notify.Via = "apprise"
 		cfg.Notify.Steps = []config.NotifyStep{{Via: "apprise", UrlsEnv: "APPRISE_URLS"}}
@@ -111,7 +140,7 @@ func TestProviderSubprocessesStripOutboundSecrets(t *testing.T) {
 		if res.Outcome != "accepted" {
 			t.Fatalf("apprise notify failed: %+v", res)
 		}
-		got := readDump(t)
+		got := readDumps(t)
 		if !strings.Contains(got, "APPRISE_URLS=mailto://direct:pass@example.com") {
 			t.Fatal("apprise lost APPRISE_URLS when urls_env is APPRISE_URLS")
 		}
@@ -122,14 +151,12 @@ func TestProviderSubprocessesStripOutboundSecrets(t *testing.T) {
 		}
 
 		// Doctor must also preserve APPRISE_URLS when probing that step.
-		if err := os.Remove(envDump); err != nil {
-			t.Fatal(err)
-		}
+		clearDumps(t)
 		report := Doctor(context.Background(), cfg)
 		if len(report) == 0 || report[0].Route != "apprise" || !report[0].Ready {
 			t.Fatalf("doctor failed for apprise with urls_env=APPRISE_URLS: %+v", report)
 		}
-		got = readDump(t)
+		got = readDumps(t)
 		if !strings.Contains(got, "APPRISE_URLS=mailto://direct:pass@example.com") {
 			t.Fatal("doctor apprise lost APPRISE_URLS")
 		}

@@ -36,6 +36,9 @@ func doctor(ctx context.Context, cmd *urfave.Command) error {
 	if message := selectLevel(cmd, &cfg); message != "" {
 		return &failure{Code: "usage", Message: message, usage: true}
 	}
+	if cmd.IsSet("level") {
+		cfg.Notify.LevelSelected = true
+	}
 	routes := delivery.Doctor(ctx, cfg)
 	stepCount := len(cfg.Notify.Steps)
 	if stepCount == 0 {

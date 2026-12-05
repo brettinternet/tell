@@ -60,12 +60,20 @@ func dialogResult(code int, stdout, stderr []byte) *Result {
 var notificationID = regexp.MustCompile(`^[0-9]+$`)
 
 // notifyAlertLinux shows a persistent notification with one action and closes
-// it by ID when wait elapses; notify-send --wait then exits without the action.
+// it by ID when wait elapses or ctx is cancelled; notify-send --wait then exits
+// without the action.
 func notifyAlertLinux(ctx context.Context, timeout, wait time.Duration, message Message) *Result {
 	const route = "alert"
 	args := []string{"--wait", "--urgency", "critical", "--expire-time", "0", "--action", "ack=Acknowledge", "--print-id", "--", message.Title, message.Body}
 	output := &lockedOutput{}
 	done := make(chan struct{})
+	closeOnCancel := func() {
+		closeTimeout := min(timeout, 2*time.Second)
+		if closeTimeout <= 0 {
+			closeTimeout = 2 * time.Second
+		}
+		closeLinuxNotification(context.WithoutCancel(ctx), closeTimeout, route, output)
+	}
 	var closer sync.WaitGroup
 	closer.Add(1)
 	go func() {
@@ -74,12 +82,13 @@ func notifyAlertLinux(ctx context.Context, timeout, wait time.Duration, message 
 		defer timer.Stop()
 		select {
 		case <-done:
-		case <-timer.C:
-			if id, _, _ := strings.Cut(output.String(), "\n"); notificationID.MatchString(id) {
-				_, _ = RunProcess(ctx, timeout, route, "gdbus", []string{"call", "--session",
-					"--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications",
-					"--method", "org.freedesktop.Notifications.CloseNotification", id})
+			if ctx.Err() != nil {
+				closeOnCancel()
 			}
+		case <-ctx.Done():
+			closeOnCancel()
+		case <-timer.C:
+			closeLinuxNotification(ctx, timeout, route, output)
 		}
 	}()
 	code, failure := process(ctx, timeout+wait, route, "notify-send", args, nil, nil, output, nil)
@@ -89,6 +98,14 @@ func notifyAlertLinux(ctx context.Context, timeout, wait time.Duration, message 
 		return failure
 	}
 	return actionResult(code, output.String())
+}
+
+func closeLinuxNotification(ctx context.Context, timeout time.Duration, route string, output *lockedOutput) {
+	if id, _, _ := strings.Cut(output.String(), "\n"); notificationID.MatchString(id) {
+		_, _ = RunProcess(ctx, timeout, route, "gdbus", []string{"call", "--session",
+			"--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications",
+			"--method", "org.freedesktop.Notifications.CloseNotification", id})
+	}
 }
 
 // actionResult maps notify-send --print-id --wait output: the ID line, then the

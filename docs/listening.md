@@ -289,7 +289,7 @@ authentication. The envelope is `source: github`, `type` from
 Responses are body-free. 2xx means received in memory, not action success or
 storage; action overflow can still drop admitted work. Only an admitted event
 reserves an identity. Header/body reads and response writes time out after
-5 s; idle connections after 30 s.
+5 s; HTTP keep-alives are disabled.
 
 GitHub signs the body but not the headers or a timestamp. Tell therefore
 deduplicates on both delivery ID and SHA-256 body digest for 10 minutes, so

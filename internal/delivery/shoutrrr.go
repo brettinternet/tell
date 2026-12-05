@@ -55,8 +55,10 @@ func notifyShoutrrr(ctx context.Context, timeout time.Duration, urlsEnv string, 
 	params := types.Params{}
 	params.SetTitle(message.Title)
 	var failed error
+	succeeded := 0
 	for _, err := range sender.SendContext(ctx, message.Body, &params) {
 		if err == nil {
+			succeeded++
 			continue
 		}
 		// With several URLs some may have been delivered, so a timeout anywhere
@@ -74,6 +76,9 @@ func notifyShoutrrr(ctx context.Context, timeout time.Duration, urlsEnv string, 
 	}
 	if failed == nil {
 		return NewResult(route, "accepted", "", "")
+	}
+	if succeeded > 0 {
+		return NewResult(route, "failed", "partial", "Shoutrrr delivered to some destinations and failed on others"+shoutrrrDiagnostic(failed))
 	}
 	return NewResult(route, "failed", "provider_failure", "Shoutrrr reported failure"+shoutrrrDiagnostic(failed))
 }

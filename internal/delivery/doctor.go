@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/brettinternet/tell/internal/config"
@@ -38,16 +39,44 @@ func Doctor(ctx context.Context, cfg config.Config) []Readiness {
 	if err != nil || len(steps) == 0 {
 		steps = []config.NotifyStep{{Via: cfg.Notify.Via}}
 	}
-	results := make([]Readiness, 0, len(steps)+3)
-	present := make(map[string]bool)
-	for _, step := range steps {
-		result := checkNotifyStep(ctx, cfg, step, runtime.GOOS)
-		result.Label = config.NotifyStepLabel(step)
-		if result.Label == result.Route {
-			result.Label = ""
-		}
-		results = append(results, result)
+	explicitSelection := isOneShotOrigin(cfg.Origins["notify.via"]) || cfg.Notify.LevelSelected
+	probes := make([]func() Readiness, 0, len(steps)+8)
+	seenStep := make(map[config.NotifyStep]bool, len(steps))
+	present := make(map[string]bool, len(steps))
+	addStep := func(step config.NotifyStep) {
+		seenStep[step] = true
 		present[step.Via] = true
+		probes = append(probes, func() Readiness {
+			result := checkNotifyStep(ctx, cfg, step, runtime.GOOS)
+			result.Label = config.NotifyStepLabel(step)
+			if result.Label == result.Route {
+				result.Label = ""
+			}
+			return result
+		})
+	}
+	for _, step := range steps {
+		addStep(step)
+	}
+	if !explicitSelection {
+		for _, level := range config.NotifyLevels {
+			route, ok := cfg.Notify.Levels[level]
+			if !ok {
+				continue
+			}
+			levelCfg := cfg
+			levelCfg.Notify.Via, levelCfg.Notify.Steps = route.Via, route.Steps
+			levelSteps, err := config.EffectiveNotifySteps(levelCfg)
+			if err != nil || len(levelSteps) == 0 {
+				levelSteps = []config.NotifyStep{{Via: levelCfg.Notify.Via}}
+			}
+			for _, step := range levelSteps {
+				if seenStep[step] {
+					continue
+				}
+				addStep(step)
+			}
+		}
 	}
 	for _, entry := range []struct {
 		route      string
@@ -60,19 +89,50 @@ func Doctor(ctx context.Context, cfg config.Config) []Readiness {
 		{"herdr", cfg.Herdr.Session != ""},
 		{"command", len(cfg.Notify.Command) > 0},
 	} {
+		// checkIMessage talks to Messages.app and can launch it on macOS; skip
+		// it unless imessage is selected or checking all routes by default.
+		if entry.route == "imessage" && explicitSelection {
+			continue
+		}
 		if entry.configured && !present[entry.route] {
-			results = append(results, checkRoute(ctx, cfg, entry.route, runtime.GOOS))
+			present[entry.route] = true
+			route := entry.route
+			probes = append(probes, func() Readiness {
+				return checkRoute(ctx, cfg, route, runtime.GOOS)
+			})
 		}
 	}
 	if cfg.Send.Via != "" || cfg.Send.To != "" {
-		_, failure := probeSend(ctx, cfg)
-		result := Readiness{Route: "send/" + cfg.Send.Via, Ready: failure == nil, Reason: "ready"}
-		if failure != nil {
-			result.Reason = failure.Failure.Reason
-		}
-		results = append(results, result)
+		probes = append(probes, func() Readiness {
+			_, failure := probeSend(ctx, cfg)
+			result := Readiness{Route: "send/" + cfg.Send.Via, Ready: failure == nil, Reason: "ready"}
+			if failure != nil {
+				result.Reason = failure.Failure.Reason
+			}
+			return result
+		})
 	}
+	results := make([]Readiness, len(probes))
+	if len(probes) <= 1 {
+		for i, probe := range probes {
+			results[i] = probe()
+		}
+		return results
+	}
+	var wg sync.WaitGroup
+	wg.Add(len(probes))
+	for i, probe := range probes {
+		go func() {
+			defer wg.Done()
+			results[i] = probe()
+		}()
+	}
+	wg.Wait()
 	return results
+}
+
+func isOneShotOrigin(origin string) bool {
+	return strings.HasPrefix(origin, "flag:") || strings.HasPrefix(origin, "env:") || strings.HasPrefix(origin, "mcp:")
 }
 
 func checkNotifyStep(ctx context.Context, cfg config.Config, step config.NotifyStep, platform string) Readiness {

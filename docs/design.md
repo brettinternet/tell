@@ -414,8 +414,7 @@ resolves it on the D-Bus session's PATH, so prefer an absolute path.
 Not supported: focusing the exact Herdr pane (Herdr 0.9.5 `pane focus` only
 moves by direction), action buttons or replies, opening a terminal when there
 is no origin, click actions with osascript or Linux desktops other than GNOME,
-focusing a terminal app on Linux, notarized
-distribution, and tmux or other multiplexers.
+focusing a terminal app on Linux, and tmux or other multiplexers.
 
 Before sending, Tell checks whether anyone could see the banner. A locked
 screen or a session that is not the active one returns `not_sent/unattended`
@@ -510,7 +509,8 @@ The title and body are sent; `--type` is not mapped to service levels.
 | URL parse failure or unknown service | not_sent/invalid_config |
 | every service succeeds | accepted |
 | any service times out or is cancelled | uncertain/timeout or cancelled |
-| any other service error | failed/provider_failure |
+| some services succeed and others fail | failed/partial |
+| every service fails | failed/provider_failure |
 
 With several URLs some may have been delivered, so a partial failure is
 `failed` (the same rule as Apprise) and does not advance a cascade unless
