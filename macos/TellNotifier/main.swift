@@ -27,8 +27,11 @@ struct Payload: Decodable {
 }
 
 final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    let center = UNUserNotificationCenter.current()
+    lazy var center = UNUserNotificationCenter.current()
     let mode = CommandLine.arguments.dropFirst().first ?? ""
+    private let stateLock = NSLock()
+    private var clickReceived = false
+    private var authFallback: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         center.delegate = self
@@ -39,11 +42,43 @@ final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDel
             // A click response arrives through the delegate shortly after a
             // relaunch. Without one, this was an ordinary launch: request
             // permission so the first notification is not lost to the prompt.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                self.center.requestAuthorization(options: [.alert, .sound]) { _, _ in exit(0) }
+            scheduleAuthFallback {
+                self.center.requestAuthorization(options: [.alert, .sound]) { _, _ in
+                    guard !self.isClickReceived() else { return }
+                    exit(0)
+                }
             }
         default: exit(1)
         }
+    }
+
+    func scheduleAuthFallback(after delay: TimeInterval = 2, onFallback: @escaping () -> Void) {
+        let fallback = DispatchWorkItem { [weak self] in
+            guard let self, !self.isClickReceived() else { return }
+            onFallback()
+        }
+        stateLock.lock()
+        let alreadyClicked = clickReceived
+        if !alreadyClicked { authFallback = fallback }
+        stateLock.unlock()
+        if !alreadyClicked {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: fallback)
+        }
+    }
+
+    func markClickReceived() {
+        stateLock.lock()
+        clickReceived = true
+        let fallback = authFallback
+        authFallback = nil
+        stateLock.unlock()
+        fallback?.cancel()
+    }
+
+    private func isClickReceived() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return clickReceived
     }
 
     func post() {
@@ -79,6 +114,7 @@ final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDel
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        markClickReceived()
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
            let text = response.notification.request.content.userInfo["actions"] as? String,
            let actions = try? JSONDecoder().decode([Action].self, from: Data(text.utf8)) {
@@ -96,8 +132,8 @@ final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDel
         process.arguments = Array(action.argv.dropFirst())
         var environment = ProcessInfo.processInfo.environment
         for entry in action.env ?? [] {
-            let parts = entry.split(separator: "=", maxSplits: 1).map(String.init)
-            if parts.count == 2 { environment[parts[0]] = parts[1] }
+            let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 2, !parts[0].isEmpty { environment[parts[0]] = parts[1] }
         }
         process.environment = environment
         if let dir = action.dir { process.currentDirectoryURL = URL(fileURLWithPath: dir) }
@@ -112,8 +148,12 @@ final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDel
     }
 }
 
-let app = NSApplication.shared
-let helper = Helper()
-app.delegate = helper
-app.setActivationPolicy(.prohibited)
-app.run()
+#if !TELL_TESTING
+private let _run: Void = {
+    let app = NSApplication.shared
+    let helper = Helper()
+    app.delegate = helper
+    app.setActivationPolicy(.prohibited)
+    app.run()
+}()
+#endif
