@@ -26,7 +26,7 @@ var (
 
 func pushoverSpec(source SourceOptions) (sourceSpec, error) {
 	if source.Secret == "" {
-		return sourceSpec{}, errors.New("Pushover callback secret is required")
+		return sourceSpec{}, errors.New("pushover callback secret is required")
 	}
 	if err := validLoopbackAddr(source.Addr); err != nil {
 		return sourceSpec{}, err
