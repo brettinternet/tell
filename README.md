@@ -330,7 +330,7 @@ See [agent delivery](docs/design.md#agent-delivery).
 
 ## MCP server
 
-`tell mcp` serves `notify`, `send`, and read-only `doctor` over stdio:
+`tell mcp` serves `notify`, `send`, and read-only `doctor` (with optional `level`) over stdio:
 
 ```sh
 claude mcp add tell -- tell mcp
@@ -338,7 +338,9 @@ codex mcp add tell -- tell mcp
 ```
 
 Agents use your configured routes and cannot pick destinations. To let them
-choose among configured routes and one exact recipient, opt in personally:
+list recipients with read-only `targets` (supporting optional `via` and
+`herdr_session` filters) and choose among configured routes and one exact
+recipient, opt in personally:
 
 ```yaml
 # ~/.config/tell/config.yaml (never tell.yaml)

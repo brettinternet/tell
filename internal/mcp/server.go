@@ -38,12 +38,14 @@ func NewServer(input config.Input, version string, stderr io.Writer) *protocol.S
 		if args["via"] == "alert" {
 			return deliveryResult("notify", delivery.NewResult(cfg.Notify.Via, "usage", "invalid_override", "alert route is not permitted via MCP"))
 		}
-		cfg, err = config.Load(inputWithOverrides(input, args, "notify"))
-		if err != nil {
-			return deliveryResult("notify", delivery.NewResult("", "config", "invalid_config", "could not load notification configuration; run tell config check"))
-		}
-		if hasOverrides(args, notifyOverrideFields) && !cfg.MCP.AgentTargets {
-			return deliveryResult("notify", delivery.NewResult(cfg.Notify.Via, "usage", "agent_targets_disabled", "route overrides require mcp.agent_targets: true in personal configuration"))
+		if hasOverrides(args, notifyOverrideFields) {
+			cfg, err = config.Load(inputWithOverrides(input, args, "notify", notifyOverrideFields))
+			if err != nil {
+				return deliveryResult("notify", delivery.NewResult("", "config", "invalid_config", "could not load notification configuration; run tell config check"))
+			}
+			if !cfg.MCP.AgentTargets {
+				return deliveryResult("notify", delivery.NewResult(cfg.Notify.Via, "usage", "agent_targets_disabled", "route overrides require mcp.agent_targets: true in personal configuration"))
+			}
 		}
 		// Level states urgency, not a destination, so it needs no agent_targets.
 		if level, ok := args["level"]; ok && cfg.SelectLevel(level) != nil {
@@ -65,12 +67,14 @@ func NewServer(input config.Input, version string, stderr io.Writer) *protocol.S
 		if failure != nil {
 			return failureResult("send", cfg.Send.Via, failure)
 		}
-		cfg, err = config.Load(inputWithOverrides(input, args, "send"))
-		if err != nil {
-			return deliveryResult("send", delivery.NewResult("", "config", "invalid_config", "could not load send configuration; run tell config check"))
-		}
-		if hasOverrides(args, sendOverrideFields) && !cfg.MCP.AgentTargets {
-			return deliveryResult("send", delivery.NewResult(cfg.Send.Via, "usage", "agent_targets_disabled", "route overrides require mcp.agent_targets: true in personal configuration"))
+		if hasOverrides(args, sendOverrideFields) {
+			cfg, err = config.Load(inputWithOverrides(input, args, "send", sendOverrideFields))
+			if err != nil {
+				return deliveryResult("send", delivery.NewResult("", "config", "invalid_config", "could not load send configuration; run tell config check"))
+			}
+			if !cfg.MCP.AgentTargets {
+				return deliveryResult("send", delivery.NewResult(cfg.Send.Via, "usage", "agent_targets_disabled", "route overrides require mcp.agent_targets: true in personal configuration"))
+			}
 		}
 		intent := "inform"
 		if value, ok := args["intent"]; ok {
@@ -91,14 +95,54 @@ func NewServer(input config.Input, version string, stderr io.Writer) *protocol.S
 		return deliveryResult("send", result)
 	})
 
-	addTool(server, "doctor", "Check configured route readiness without sending a message.", objectSchema(map[string]any{}, nil), func(ctx context.Context, req *protocol.CallToolRequest) *protocol.CallToolResult {
-		_, failure := readArguments(req, map[string]struct{}{}, nil, false)
+	addTool(server, "targets", "List available agent recipients on the configured send route without sending a message.", targetsSchema(), func(ctx context.Context, req *protocol.CallToolRequest) *protocol.CallToolResult {
+		cfg, err := config.Load(input)
+		if err != nil {
+			return deliveryResult("targets", delivery.NewResult("", "config", "invalid_config", "could not load send configuration; run tell config check"))
+		}
+		if !cfg.MCP.AgentTargets {
+			return deliveryResult("targets", delivery.NewResult(cfg.Send.Via, "usage", "agent_targets_disabled", "listing targets requires mcp.agent_targets: true in personal configuration"))
+		}
+		args, failure := readArguments(req, targetsFields(), targetsOverrideFields, true)
 		if failure != nil {
-			return doctorFailureResult("usage", "doctor accepts no arguments")
+			return failureResult("targets", cfg.Send.Via, failure)
+		}
+		if via, ok := args["via"]; ok && via != "hcom" && via != "herdr" {
+			return deliveryResult("targets", delivery.NewResult(cfg.Send.Via, "usage", "invalid_override", "targets via must be hcom or herdr"))
+		}
+		if hasOverrides(args, targetsOverrideFields) {
+			cfg, err = config.Load(inputWithOverrides(input, args, "targets", targetsOverrideFields))
+			if err != nil {
+				return deliveryResult("targets", delivery.NewResult("", "config", "invalid_config", "could not load send configuration; run tell config check"))
+			}
+			if !cfg.MCP.AgentTargets {
+				return deliveryResult("targets", delivery.NewResult(cfg.Send.Via, "usage", "agent_targets_disabled", "listing targets requires mcp.agent_targets: true in personal configuration"))
+			}
+		}
+		list, failure := delivery.Targets(ctx, cfg)
+		if failure != nil {
+			return deliveryResult("targets", failure)
+		}
+		report := targetsReport{SchemaVersion: 1, Route: cfg.Send.Via, Targets: list}
+		return &protocol.CallToolResult{
+			Content:           []protocol.Content{&protocol.TextContent{Text: targetsSummary(report)}},
+			StructuredContent: report,
+			IsError:           false,
+		}
+	}, &protocol.ToolAnnotations{ReadOnlyHint: true})
+
+	addTool(server, "doctor", "Check configured route readiness without sending a message.", doctorSchema(), func(ctx context.Context, req *protocol.CallToolRequest) *protocol.CallToolResult {
+		args, failure := readArguments(req, map[string]struct{}{"level": {}}, nil, false)
+		if failure != nil {
+			return doctorFailureResult(failure.Outcome, failure.Failure.Reason, failure.Failure.Message)
 		}
 		cfg, err := config.Load(input)
 		if err != nil {
-			return doctorFailureResult("config", "could not load configuration; run tell config check")
+			return doctorFailureResult("config", "invalid_config", "could not load configuration; run tell config check")
+		}
+		// Level states urgency, not a destination, so it needs no agent_targets.
+		if level, ok := args["level"]; ok && cfg.SelectLevel(level) != nil {
+			return doctorFailureResult("usage", "invalid_level", "notification level must be low, normal, high, or critical")
 		}
 		routes := delivery.Doctor(ctx, cfg)
 		stepCount := len(cfg.Notify.Steps)
@@ -134,8 +178,12 @@ func NewServer(input config.Input, version string, stderr io.Writer) *protocol.S
 			cfg, loadErr := config.Load(input)
 			allow := loadErr == nil && cfg.MCP.AgentTargets
 			listed := *result.(*protocol.ListToolsResult)
-			listed.Tools = make([]*protocol.Tool, len(listed.Tools))
-			for i, original := range result.(*protocol.ListToolsResult).Tools {
+			originalTools := result.(*protocol.ListToolsResult).Tools
+			listed.Tools = make([]*protocol.Tool, 0, len(originalTools))
+			for _, original := range originalTools {
+				if original.Name == "targets" && !allow {
+					continue
+				}
 				tool := *original
 				switch tool.Name {
 				case "notify":
@@ -143,7 +191,7 @@ func NewServer(input config.Input, version string, stderr io.Writer) *protocol.S
 				case "send":
 					tool.InputSchema = sendSchema(allow)
 				}
-				listed.Tools[i] = &tool
+				listed.Tools = append(listed.Tools, &tool)
 			}
 			return &listed, nil
 		}
@@ -158,6 +206,12 @@ type doctorReport struct {
 	Ready         bool                 `json:"ready"`
 	Steps         []delivery.Readiness `json:"steps"`
 	Routes        []delivery.Readiness `json:"routes"`
+}
+
+type targetsReport struct {
+	SchemaVersion int               `json:"schema_version"`
+	Route         string            `json:"route"`
+	Targets       []delivery.Target `json:"targets"`
 }
 
 func addTool(server *protocol.Server, name, description string, schema map[string]any, handler func(context.Context, *protocol.CallToolRequest) *protocol.CallToolResult, annotations ...*protocol.ToolAnnotations) {
@@ -183,6 +237,10 @@ var (
 		"to":            "send.to",
 		"herdr_session": "herdr.session",
 	}
+	targetsOverrideFields = map[string]string{
+		"via":           "send.via",
+		"herdr_session": "herdr.session",
+	}
 )
 
 func notifyFields(allowTargets bool) map[string]struct{} {
@@ -201,6 +259,14 @@ func sendFields(allowTargets bool) map[string]struct{} {
 		for name := range sendOverrideFields {
 			fields[name] = struct{}{}
 		}
+	}
+	return fields
+}
+
+func targetsFields() map[string]struct{} {
+	fields := make(map[string]struct{}, len(targetsOverrideFields))
+	for name := range targetsOverrideFields {
+		fields[name] = struct{}{}
 	}
 	return fields
 }
@@ -233,6 +299,19 @@ func sendSchema(allowTargets bool) map[string]any {
 		properties["herdr_session"] = objectProperty("Optional Herdr session selector")
 	}
 	return objectSchema(properties, []string{"message"})
+}
+
+func targetsSchema() map[string]any {
+	return objectSchema(map[string]any{
+		"via":           enumProperty("Optional configured send route", "hcom", "herdr"),
+		"herdr_session": objectProperty("Optional Herdr session selector"),
+	}, nil)
+}
+
+func doctorSchema() map[string]any {
+	return objectSchema(map[string]any{
+		"level": enumProperty("Optional urgency; personal configuration chooses its routes", "low", "normal", "high", "critical"),
+	}, nil)
 }
 
 func objectSchema(properties map[string]any, required []string) map[string]any {
@@ -323,15 +402,11 @@ func containsField(fields map[string]string, name string) bool {
 	return ok
 }
 
-func inputWithOverrides(input config.Input, args map[string]string, tool string) config.Input {
+func inputWithOverrides(input config.Input, args map[string]string, tool string, overrides map[string]string) config.Input {
 	if len(args) == 0 {
 		return input
 	}
 	input.Overrides = cloneOverrides(input.Overrides)
-	overrides := notifyOverrideFields
-	if tool == "send" {
-		overrides = sendOverrideFields
-	}
 	for name, key := range overrides {
 		if value, ok := args[name]; ok {
 			input.Overrides[key] = config.Value{Text: value, Source: "mcp:" + tool}
@@ -400,8 +475,12 @@ func failureResult(tool, route string, failure *delivery.Result) *protocol.CallT
 	return deliveryResult(tool, failure)
 }
 
-func doctorFailureResult(code, message string) *protocol.CallToolResult {
-	result := map[string]any{"schema_version": 1, "error": map[string]string{"code": code, "message": message}}
+func doctorFailureResult(code, reason, message string) *protocol.CallToolResult {
+	result := map[string]any{
+		"schema_version": 1,
+		"outcome":        code,
+		"error":          map[string]string{"code": code, "reason": reason, "message": message},
+	}
 	return &protocol.CallToolResult{
 		Content:           []protocol.Content{&protocol.TextContent{Text: "doctor: " + message}},
 		StructuredContent: result,
@@ -414,4 +493,15 @@ func doctorSummary(report doctorReport) string {
 		return "Configured routes are ready."
 	}
 	return "One or more configured routes are not ready."
+}
+
+func targetsSummary(report targetsReport) string {
+	switch len(report.Targets) {
+	case 0:
+		return fmt.Sprintf("No %s recipients found.", report.Route)
+	case 1:
+		return fmt.Sprintf("Found 1 %s recipient.", report.Route)
+	default:
+		return fmt.Sprintf("Found %d %s recipients.", len(report.Targets), report.Route)
+	}
 }

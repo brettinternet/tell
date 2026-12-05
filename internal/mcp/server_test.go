@@ -103,6 +103,14 @@ printf 'raw-provider-output body-leak-sentinel\n' >&2
 exit 0
 `)
 	writeExecutable(t, filepath.Join(providerDir, "herdr"), `#!/bin/sh
+if [ "$1" = session ] && [ "$2" = list ]; then
+  printf '{"sessions":[{"name":"selected-session","running":true}]}'
+  exit 0
+fi
+if [ "$3" = agent ] && [ "$4" = list ]; then
+  printf '{"result":{"agents":[{"name":"reviewer","agent":"claude","agent_status":"idle","pane_id":"w1:p2","title":"raw-provider-output body-leak-sentinel"}]}}'
+  exit 0
+fi
 if [ "$3" = agent ] && [ "$4" = get ]; then
   printf '{"result":{"agent":{"agent_status":"idle","pane_id":"w1:p2"}}}'
   exit 0
@@ -165,8 +173,10 @@ exit 1
 	}
 	doctorSchema := tools["doctor"].InputSchema.(map[string]any)
 	_, requiredDoctorArguments := doctorSchema["required"]
-	if len(toolProperties(t, tools["doctor"])) != 0 || requiredDoctorArguments {
-		t.Fatalf("doctor schema must be an empty optional object: %+v", doctorSchema)
+	doctorProps := toolProperties(t, tools["doctor"])
+	levelProp, ok := doctorProps["level"].(map[string]any)
+	if len(doctorProps) != 1 || requiredDoctorArguments || !ok || !reflect.DeepEqual(levelProp["enum"], []any{"low", "normal", "high", "critical"}) {
+		t.Fatalf("doctor schema must accept only optional level enum: %+v", doctorSchema)
 	}
 	doctor := callTool(t, client, "doctor", map[string]any{})
 	if doctor.IsError || structured(t, doctor)["ready"] != true {
@@ -183,6 +193,8 @@ exit 1
 	if _, err := os.Stat(hcomLog); !os.IsNotExist(err) {
 		t.Fatalf("default-deny send dispatched hcom: %v", err)
 	}
+	deniedTargets := callTool(t, client, "targets", map[string]any{})
+	assertFailure(t, deniedTargets, "usage", "agent_targets_disabled")
 
 	stderrNotify := callTool(t, client, "notify", map[string]any{"message": "stderr-body-sentinel"})
 	assertDelivery(t, stderrNotify, "stderr", "accepted", "", "")
@@ -216,25 +228,43 @@ exit 1
 	assertDelivery(t, recovered, "stderr", "accepted", "", "")
 
 	// level selects the personal level route; unmapped levels keep notify.via.
-	writeConfig(t, configPath, "notify: {via: stderr, levels: {high: apprise}}\n")
+	writeConfig(t, configPath, "notify: {via: stderr, levels: {high: apprise, critical: [apprise, stderr]}}\n")
 	assertDelivery(t, callTool(t, client, "notify", map[string]any{"message": "high-body", "level": "high"}), "apprise", "accepted", "", "")
 	assertDelivery(t, callTool(t, client, "notify", map[string]any{"message": "low-body", "level": "low"}), "stderr", "accepted", "", "")
 	assertFailure(t, callTool(t, client, "notify", map[string]any{"message": "bogus-body", "level": "bogus"}), "usage", "invalid_level")
+
+	// doctor checks a level's cascade without requiring mcp.agent_targets.
+	doctorCritical := callTool(t, client, "doctor", map[string]any{"level": "critical"})
+	doctorCriticalValue := structured(t, doctorCritical)
+	doctorCriticalSteps, _ := doctorCriticalValue["steps"].([]any)
+	if doctorCritical.IsError || doctorCriticalValue["ready"] != true || doctorCriticalValue["selected"] != "apprise" || len(doctorCriticalSteps) != 2 {
+		t.Fatalf("doctor critical level result: isError=%t structured=%+v", doctorCritical.IsError, doctorCriticalValue)
+	}
+	doctorLow := callTool(t, client, "doctor", map[string]any{"level": "low"})
+	if doctorLow.IsError || structured(t, doctorLow)["selected"] != "stderr" {
+		t.Fatalf("doctor unmapped low level result: isError=%t structured=%+v", doctorLow.IsError, structured(t, doctorLow))
+	}
+	assertFailure(t, callTool(t, client, "doctor", map[string]any{"level": "bogus"}), "usage", "invalid_level")
+	assertFailure(t, callTool(t, client, "doctor", map[string]any{"via": "stderr"}), "usage", "invalid_override")
 
 	defer closeClient()
 	// A live permission toggle must update discovery as well as enforcement;
 	// otherwise clients cannot discover allowed selectors or retain revoked ones.
 	for _, enabled := range []bool{true, false} {
-		text := "mcp: {agent_targets: false}\n"
+		text := "mcp: {agent_targets: false}\nsend: {via: hcom}\n"
 		if enabled {
-			text = "mcp: {agent_targets: true}\n"
+			text = "mcp: {agent_targets: true}\nsend: {via: hcom}\n"
 		}
 		writeConfig(t, configPath, text)
 		listing, err := client.ListTools(context.Background(), &protocol.ListToolsParams{})
 		if err != nil {
 			t.Fatal(err)
 		}
+		hasTargetsTool := false
 		for _, tool := range listing.Tools {
+			if tool.Name == "targets" {
+				hasTargetsTool = true
+			}
 			if tool.Name == "doctor" {
 				continue
 			}
@@ -243,11 +273,22 @@ exit 1
 				t.Fatalf("live %s schema selector = %v, want %v", tool.Name, hasSelector, enabled)
 			}
 		}
+		if hasTargetsTool != enabled {
+			t.Fatalf("live targets tool discovery = %v, want %v", hasTargetsTool, enabled)
+		}
 		result := callTool(t, client, "notify", map[string]any{"message": "toggle", "via": "stderr"})
 		if enabled {
 			assertDelivery(t, result, "stderr", "accepted", "", "")
 		} else {
 			assertFailure(t, result, "usage", "agent_targets_disabled")
+		}
+		targetsResult := callTool(t, client, "targets", map[string]any{})
+		if enabled {
+			if targetsResult.IsError || structured(t, targetsResult)["route"] != "hcom" {
+				t.Fatalf("live enabled targets result: isError=%t structured=%+v", targetsResult.IsError, structured(t, targetsResult))
+			}
+		} else {
+			assertFailure(t, targetsResult, "usage", "agent_targets_disabled")
 		}
 	}
 	configText := "mcp:\n  agent_targets: true\nnotify:\n  via: stderr\nsend:\n  via: hcom\n  to: reviewer\n  from: automation\n"
@@ -262,8 +303,9 @@ exit 1
 		tools[tool.Name] = tool
 	}
 	for name, required := range map[string][]string{
-		"notify": {"via", "herdr_session", "apprise_tag", "apprise_config", "apprise_format"},
-		"send":   {"via", "to", "herdr_session"},
+		"notify":  {"via", "herdr_session", "apprise_tag", "apprise_config", "apprise_format"},
+		"send":    {"via", "to", "herdr_session"},
+		"targets": {"via", "herdr_session"},
 	} {
 		properties := toolProperties(t, tools[name])
 		for _, field := range required {
@@ -272,6 +314,27 @@ exit 1
 			}
 		}
 	}
+	if tools["targets"].Annotations == nil || !tools["targets"].Annotations.ReadOnlyHint {
+		t.Fatal("targets must carry readOnlyHint")
+	}
+	hcomTargets := callTool(t, client, "targets", map[string]any{})
+	hcomTargetsValue := structured(t, hcomTargets)
+	hcomList, _ := hcomTargetsValue["targets"].([]any)
+	if hcomTargets.IsError || hcomTargetsValue["schema_version"] != float64(1) || hcomTargetsValue["route"] != "hcom" || len(hcomList) != 1 {
+		t.Fatalf("hcom targets result: isError=%t structured=%+v", hcomTargets.IsError, hcomTargetsValue)
+	}
+	herdrTargets := callTool(t, client, "targets", map[string]any{"via": "herdr", "herdr_session": "selected-session"})
+	herdrTargetsValue := structured(t, herdrTargets)
+	herdrList, _ := herdrTargetsValue["targets"].([]any)
+	if herdrTargets.IsError || herdrTargetsValue["route"] != "herdr" || len(herdrList) != 1 {
+		t.Fatalf("herdr targets result: isError=%t structured=%+v", herdrTargets.IsError, herdrTargetsValue)
+	}
+	assertNoMessageOrProviderOutput(t, herdrTargets, "selected-session-body")
+	if _, err := os.Stat(herdrLog); !os.IsNotExist(err) {
+		t.Fatalf("read-only targets invoked herdr prompt: %v", err)
+	}
+	assertFailure(t, callTool(t, client, "targets", map[string]any{"via": "desktop"}), "usage", "invalid_override")
+	assertFailure(t, callTool(t, client, "targets", map[string]any{"to": "reviewer"}), "usage", "invalid_override")
 	viaProp := toolProperties(t, tools["notify"])["via"].(map[string]any)
 	viaEnum := viaProp["enum"].([]any)
 	hasPushover, hasAlert := false, false

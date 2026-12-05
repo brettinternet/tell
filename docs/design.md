@@ -209,9 +209,12 @@ returns a body-free receipt like the CLI's. Provider output never enters
 results. stdout carries only protocol messages; the stderr route writes to
 stderr. There are no resources, prompts, HTTP, or retries.
 
-By default the notify/send schemas omit route and recipient fields, and the
-server rejects them if sent anyway. Personal `mcp.agent_targets: true` allows
-choosing configured selectors only; see
+By default the notify/send schemas omit route and recipient fields, `targets` is
+omitted from discovery, and the server rejects overrides and `targets` calls if
+sent anyway. `doctor` accepts an optional `level` (`low`|`normal`|`high`|`critical`)
+to inspect that level's cascade without requiring `mcp.agent_targets`. Personal
+`mcp.agent_targets: true` allows choosing configured selectors and exposes
+read-only `targets` (with optional `via` and `herdr_session` filters); see
 [configuration](configuration.md#mcp-agent-target-overrides) and the
 [README](../README.md#mcp-server). Timeout or cancellation after a provider
 starts is `uncertain`.
