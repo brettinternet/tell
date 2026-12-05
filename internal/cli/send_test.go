@@ -453,3 +453,54 @@ func TestTargetsReadOnly(t *testing.T) {
 		})
 	}
 }
+
+// Unbounded stdin to send must stop at the 1 MiB cap without OOM, preparation, or dispatch.
+func TestSendStdinLimit(t *testing.T) {
+	const limit = 1 << 20
+	t.Run("oversized-pipe", func(t *testing.T) {
+		environment(t)
+		record := sendProvider(t)
+		infiniteStdin(t, "body-sentinel\n")
+		code, out, diag := run(append(sendArgs("hcom"), "-")...)
+		checkSendReceipt(t, code, out, diag, "hcom", "config", "input_too_large")
+		if code != 1 {
+			t.Fatalf("oversized stdin exit: %d", code)
+		}
+		if _, err := os.Stat(record + ".sent"); !os.IsNotExist(err) {
+			t.Fatal("oversized stdin dispatched")
+		}
+	})
+	t.Run("oversized-bounded-read", func(t *testing.T) {
+		environment(t)
+		record := sendProvider(t)
+		var out, errOut bytes.Buffer
+		root := cli.NewRootCommand(config.BuildOpts{}, &out, &errOut)
+		src := &countingInfiniteReader{prefix: []byte("body-sentinel\x00")}
+		root.Reader = src
+		args := append([]string{"tell"}, append(sendArgs("hcom"), "-")...)
+		err := root.Run(context.Background(), args)
+		result, ok := err.(*delivery.Result)
+		if !ok || result.ExitCode() != 1 || result.Outcome != "config" || result.Failure == nil || result.Failure.Reason != "input_too_large" {
+			t.Fatalf("unexpected result: %#v", err)
+		}
+		if src.read != limit+1 {
+			t.Fatalf("read %d bytes, want %d", src.read, limit+1)
+		}
+		if strings.Contains(result.Error()+out.String()+errOut.String(), "body-sentinel") {
+			t.Fatalf("leaked body: %q %q %q", result.Error(), out.String(), errOut.String())
+		}
+		if _, err := os.Stat(record + ".sent"); !os.IsNotExist(err) {
+			t.Fatal("oversized stdin dispatched")
+		}
+	})
+	t.Run("exact-limit", func(t *testing.T) {
+		environment(t)
+		record := sendProvider(t)
+		stdin(t, strings.Repeat("a", limit))
+		code, out, diag := run(append(sendArgs("hcom"), "-")...)
+		checkSendReceipt(t, code, out, diag, "hcom", "accepted", "")
+		if _, err := os.Stat(record + ".sent"); err != nil {
+			t.Fatalf("exact-limit stdin did not dispatch: %v", err)
+		}
+	})
+}

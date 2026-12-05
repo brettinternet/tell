@@ -214,6 +214,9 @@ success.
 
 ## Message preparation
 
+Explicit stdin (`-`) reads at most 1 MiB; larger input stops immediately and
+exits 1 with `config/input_too_large` before preparation or secret scanning.
+
 Every route gets the same prepared title and body, in order:
 
 1. **Reject NUL**: exit 1, `config/invalid_message`.
@@ -278,7 +281,7 @@ Reasons: `missing_executable`, `start_failed`, `unsupported_route`,
 `missing_target`, `missing_session`, `invalid_target`, `invalid_response`,
 `no_match`, `busy`, `blocked`, `disabled`, `rate_limited`,
 `no_foreground_client`, `not_shown`, `partial`, `provider_failure`, `timeout`,
-`cancelled`, `secret_detected`, `secret_scan_failed`. Results never include the
+`cancelled`, `input_too_large`, `secret_detected`, `secret_scan_failed`. Results never include the
 body or provider output; unknown provider exits are `failed`. Accepted
 emergency Pushover results add `receipt`, the only provider value Tell returns.
 

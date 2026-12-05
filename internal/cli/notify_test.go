@@ -371,6 +371,105 @@ func TestNotifyInputCancellation(t *testing.T) {
 	}
 }
 
+type countingInfiniteReader struct {
+	prefix []byte
+	read   int64
+}
+
+func (r *countingInfiniteReader) Read(p []byte) (int, error) {
+	n := 0
+	if len(r.prefix) > 0 {
+		n = copy(p, r.prefix)
+		r.prefix = r.prefix[n:]
+	}
+	for i := n; i < len(p); i++ {
+		p[i] = 'a'
+	}
+	r.read += int64(len(p))
+	return len(p), nil
+}
+
+func infiniteStdin(t *testing.T, prefix string) {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stdin
+	os.Stdin = reader
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		chunk := bytes.Repeat([]byte("a"), 32*1024)
+		if prefix != "" {
+			if _, err := writer.Write([]byte(prefix)); err != nil {
+				return
+			}
+		}
+		for {
+			if _, err := writer.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		os.Stdin = original
+		reader.Close()
+		writer.Close()
+		<-done
+	})
+}
+
+// Unbounded stdin must stop at the 1 MiB cap without OOM, secret scanning, or dispatch.
+func TestNotifyStdinLimit(t *testing.T) {
+	const limit = 1 << 20
+	t.Run("oversized-pipe", func(t *testing.T) {
+		environment(t)
+		record := provider(t)
+		infiniteStdin(t, "body-sentinel\n")
+		code, out, errOut := run("--json", "notify", "--via", "apprise", "-")
+		assertResult(t, code, out, errOut, "apprise", "config", "input_too_large")
+		if code != 1 || errOut != "" {
+			t.Fatalf("oversized stdin: %d %q %q", code, out, errOut)
+		}
+		if _, err := os.Stat(record); !os.IsNotExist(err) {
+			t.Fatal("oversized stdin launched provider")
+		}
+	})
+	t.Run("oversized-bounded-read", func(t *testing.T) {
+		environment(t)
+		record := provider(t)
+		var out, errOut bytes.Buffer
+		root := cli.NewRootCommand(config.BuildOpts{}, &out, &errOut)
+		src := &countingInfiniteReader{prefix: []byte("body-sentinel\x00")}
+		root.Reader = src
+		err := root.Run(context.Background(), []string{"tell", "--json", "notify", "--via", "apprise", "-"})
+		result, ok := err.(*delivery.Result)
+		if !ok || result.ExitCode() != 1 || result.Outcome != "config" || result.Failure == nil || result.Failure.Reason != "input_too_large" {
+			t.Fatalf("unexpected result: %#v", err)
+		}
+		if src.read != limit+1 {
+			t.Fatalf("read %d bytes, want %d", src.read, limit+1)
+		}
+		if strings.Contains(result.Error()+out.String()+errOut.String(), "body-sentinel") {
+			t.Fatalf("leaked body: %q %q %q", result.Error(), out.String(), errOut.String())
+		}
+		if _, err := os.Stat(record); !os.IsNotExist(err) {
+			t.Fatal("oversized stdin launched provider")
+		}
+	})
+	t.Run("exact-limit", func(t *testing.T) {
+		environment(t)
+		record := provider(t)
+		stdin(t, strings.Repeat("a", limit))
+		code, out, errOut := run("--json", "notify", "--via", "apprise", "-")
+		assertResult(t, code, out, errOut, "apprise", "accepted", "")
+		if _, err := os.Stat(record); err != nil {
+			t.Fatalf("exact-limit stdin did not launch provider: %v", err)
+		}
+	})
+}
+
 // A broken result stream must never claim nothing was sent after acceptance.
 func TestNotifyResultWriteFailure(t *testing.T) {
 	environment(t)

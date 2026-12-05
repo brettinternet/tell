@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -42,6 +43,9 @@ func notify(ctx context.Context, cmd *urfave.Command) error {
 		if ctx.Err() != nil {
 			return delivery.NewResult(route, "config", "cancelled", "notification cancelled before delivery")
 		}
+		if errors.Is(err, errInputTooLarge) {
+			return delivery.NewResult(route, "config", "input_too_large", "notification stdin exceeds 1 MiB limit")
+		}
 		if err != nil {
 			return delivery.NewResult(route, "config", "input_io", "could not read notification input")
 		}
@@ -74,6 +78,10 @@ func notify(ctx context.Context, cmd *urfave.Command) error {
 	return nil
 }
 
+const maxInputBytes = 1 << 20
+
+var errInputTooLarge = errors.New("input exceeds maximum size")
+
 // A blocked stdin must not prevent the process boundary from honoring signals.
 // The reader belongs to the caller; do not close it. On cancellation the buffered
 // channel lets the read finish independently if the caller later closes input.
@@ -83,7 +91,14 @@ func readMessage(ctx context.Context, reader io.Reader) ([]byte, error) {
 		err  error
 	}
 	done := make(chan inputResult, 1)
-	go func() { data, err := io.ReadAll(reader); done <- inputResult{data, err} }()
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(reader, maxInputBytes+1))
+		if len(data) > maxInputBytes {
+			done <- inputResult{nil, errInputTooLarge}
+			return
+		}
+		done <- inputResult{data, err}
+	}()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()

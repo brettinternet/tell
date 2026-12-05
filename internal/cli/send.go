@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -29,14 +30,16 @@ func send(ctx context.Context, cmd *urfave.Command) error {
 		body := strings.Join(cmd.Args().Slice(), " ")
 		if cmd.NArg() == 1 && body == "-" {
 			data, err := readMessage(ctx, cmd.Reader)
-			if err != nil {
-				reason := "input_io"
-				if ctx.Err() != nil {
-					reason = "cancelled"
-				}
-				result = delivery.NewResult(cfg.Send.Via, "config", reason, "could not read send input")
+			switch {
+			case ctx.Err() != nil:
+				result = delivery.NewResult(cfg.Send.Via, "config", "cancelled", "could not read send input")
+			case errors.Is(err, errInputTooLarge):
+				result = delivery.NewResult(cfg.Send.Via, "config", "input_too_large", "send stdin exceeds 1 MiB limit")
+			case err != nil:
+				result = delivery.NewResult(cfg.Send.Via, "config", "input_io", "could not read send input")
+			default:
+				body = string(data)
 			}
-			body = string(data)
 		}
 		if result == nil {
 			result = delivery.Send(ctx, cfg, body, intent)
