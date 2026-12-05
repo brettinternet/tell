@@ -126,8 +126,15 @@ changes (`git-cliff --current --strip header`).
 | `scripts/` | development checks, release packaging and signing |
 | `backlog/` | the work queue (native `bl`) |
 
-Providers are plain subprocess adapters, not SDKs, plugins, or an interface
-registry. MCP uses `github.com/modelcontextprotocol/go-sdk` v1.8.0 over stdio
+Most providers are plain subprocess adapters (`apprise`, `osascript`,
+`notify-send`, `Tell.app`, `herdr`, `hcom`, and `command`), with no plugins or
+interface registry. Two notification routes are intentionally in-process:
+`pushover` (direct HTTP for emergency receipts and tag cancellation) and
+`shoutrrr` (embedded SDK for zero-runtime fan-out); Linux GNOME desktop
+delivery also speaks `org.gtk.Notifications` over the session D-Bus. New
+in-process third-party provider SDKs are frozen; see the
+[route policy](design.md#route-policy) for route-addition criteria. MCP uses
+`github.com/modelcontextprotocol/go-sdk` v1.8.0 over stdio
 and must call existing config and delivery operations; do not copy Noon's
 scheduler, store, or HTTP layers, or add listener tools to MCP. Slack uses
 coder/websocket with an internal fixture seam, never a public API URL option.

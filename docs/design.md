@@ -33,6 +33,21 @@ than a duplicate. Notify-on-change belongs in the caller (see
 [examples/noon](../examples/noon/README.md)). There is no agent spawning or
 plugin registry.
 
+## Route policy
+
+Tell keeps its existing routes (`stderr`, `desktop`, `alert`, `apprise`,
+`shoutrrr`, `imessage`, `pushover`, `herdr`, and `command` for `notify`;
+`hcom` and `herdr` for `send`) for compatibility, and freezes new in-process
+third-party provider SDKs.
+
+Every built-in route adds surface area across CLI flags, YAML config, JSON
+schemas, MCP, and listener actions, and third-party provider SDKs pull
+transitive protocol dependencies into the binary. New built-in routes are
+accepted only when a required response or interaction contract — such as
+emergency receipts and tag cancellation (`pushover`) or native OS click
+activation and presence checks (`desktop`, `alert`) — cannot be expressed
+through `apprise`, `shoutrrr`, or `notify.command`.
+
 ## Commands
 
 `notify` asks a person for attention. stderr (the default) keeps stdout and
