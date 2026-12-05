@@ -4,7 +4,7 @@ title: Explore explicit trust for shared repository routing
 status: draft
 rank: af0f0f0f0f0f0f0e0
 created: 2026-10-17T17:31:00Z
-updated: 2026-10-17T17:31:00Z
+updated: 2026-12-05T17:44:15Z
 ---
 
 ## Context
@@ -40,3 +40,7 @@ Allow users to explicitly approve shared repository routing, revoke approval, an
 Likely surfaces: internal/config, internal/cli, configuration schemas, README.md, docs/configuration.md, docs/design.md, and focused security regression tests. No scheduling, queues, background services, or changes to Noon. Related completed work: TELL-7, TELL-15, TELL-24; reference ../noon approval behavior. No known prerequisite task; product and trust-model decisions remain unresolved.
 
 Draft idea only. Refine before promotion or implementation.
+
+## Summary
+
+Archived as won't-do: .git/tell.yaml (TELL-24) plus notify.levels (TELL-53) already let repositories express urgency while keeping destinations and executable routing strictly personal. Adding a persistent repository approval store would break Tell's core no-durable-state and safe-untrusted-clone invariants for marginal gain.
