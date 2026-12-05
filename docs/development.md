@@ -130,10 +130,19 @@ Most providers are plain subprocess adapters (`apprise`, `osascript`,
 `notify-send`, `Tell.app`, `herdr`, `hcom`, and `command`), with no plugins or
 interface registry. Two notification routes are intentionally in-process:
 `pushover` (direct HTTP for emergency receipts and tag cancellation) and
-`shoutrrr` (embedded SDK for zero-runtime fan-out); Linux GNOME desktop
+`shoutrrr` (embedded SDK for zero-runtime fan-out; note that upstream
+`pkg/router/servicemap.go` statically imports all 30 services including XMPP,
+MQTT, and WebSocket without build tags or a selective registry, so those
+transitives remain while the `shoutrrr` route is supported); Linux GNOME desktop
 delivery also speaks `org.gtk.Notifications` over the session D-Bus. New
 in-process third-party provider SDKs are frozen; see the
-[route policy](design.md#route-policy) for route-addition criteria. MCP uses
+[route policy](design.md#route-policy) for route-addition criteria. Secret
+scanning uses a pure-Go scanner in `internal/delivery/secrets.go` with pinned
+upstream Betterleaks rules embedded at `internal/delivery/gitleaks.toml`
+(currently `v1.10.1`, named `gitleaks.toml` so Gitleaks' default allowlist
+skips rule regexes). To refresh rules, copy upstream `config/betterleaks.toml`
+into `internal/delivery/gitleaks.toml`, keep the provenance header, and run
+`go test ./internal/delivery` to verify every rule and filter compiles. MCP uses
 `github.com/modelcontextprotocol/go-sdk` v1.8.0 over stdio
 and must call existing config and delivery operations; do not copy Noon's
 scheduler, store, or HTTP layers, or add listener tools to MCP. Slack uses
