@@ -57,6 +57,9 @@ func renderAction(ctx context.Context, cfg config.Config, route config.Route, ev
 			rendered.cfg.Notify.Via = action.Via
 			rendered.cfg.Notify.Steps = nil
 		}
+		if rendered.cfg.Notify.ContainsRoute("alert") {
+			return renderedAction{}, "unsupported_route"
+		}
 		if action.HerdrSession != "" {
 			rendered.cfg.Herdr.Session = action.HerdrSession
 			if rendered.cfg.Origins == nil {

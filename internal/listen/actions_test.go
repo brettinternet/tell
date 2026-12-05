@@ -282,3 +282,29 @@ func TestDryRunPreparesNativeActionsWithoutProbing(t *testing.T) {
 		t.Fatal("dry-run performed a target probe")
 	}
 }
+
+// Regression: listener notify actions support pushover and reject blocking
+// alert steps even when inherited from top-level notify.via.
+func TestRenderActionRejectsAlertAndAllowsPushover(t *testing.T) {
+	event := Envelope{Source: "slack", Type: "event", ID: "Ev-1"}
+	inherited := config.Route{Notify: &config.NotifyAction{Message: "event ${id}"}}
+	for _, notifyCfg := range []config.Notify{
+		{Via: "alert"},
+		{Via: "alert", Steps: []config.NotifyStep{{Via: "alert"}, {Via: "stderr"}}},
+	} {
+		cfg := config.Config{Project: "/project", Notify: notifyCfg, Secrets: config.Secrets{Policy: "redact"}}
+		if outcome, reason := ValidateAction(context.Background(), cfg, inherited, event); outcome != "not_sent" || reason != "unsupported_route" {
+			t.Fatalf("inherited alert notify = %s/%s, want not_sent/unsupported_route", outcome, reason)
+		}
+	}
+	pushoverRoute := config.Route{Notify: &config.NotifyAction{Message: "event ${id}", Via: "pushover"}}
+	cfg := config.Config{
+		Project: "/project",
+		Notify:  config.Notify{Via: "alert"},
+		Secrets: config.Secrets{Policy: "redact"},
+	}
+	rendered, reason := renderAction(context.Background(), cfg, pushoverRoute, event)
+	if reason != "" || rendered.cfg.Notify.Via != "pushover" || len(rendered.cfg.Notify.Steps) != 0 {
+		t.Fatalf("pushover route render = %+v reason=%q", rendered.cfg.Notify, reason)
+	}
+}

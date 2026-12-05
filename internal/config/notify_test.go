@@ -196,3 +196,69 @@ func TestNotifyCascadeInspectionDoesNotReadProviderValues(t *testing.T) {
 		t.Fatalf("cascade inspection exposed environment contents: %s", encoded)
 	}
 }
+
+// Regression: NotifyStep JSON round-trip must preserve every step option across
+// all routes, including imessage.to.
+func TestNotifyStepJSONRoundTripPreservesAllOptions(t *testing.T) {
+	steps := []config.NotifyStep{
+		{Via: "desktop"},
+		{Via: "apprise", Config: "/etc/apprise.yaml", Tag: "ops", Format: "markdown"},
+		{Via: "apprise", UrlsEnv: "APPRISE_OPS_URLS"},
+		{Via: "shoutrrr", UrlsEnv: "SHOUTRRR_URLS"},
+		{Via: "herdr", Session: "work"},
+		{Via: "imessage", To: "+15551234567"},
+		{Via: "alert", Wait: "45s"},
+		{Via: "pushover", Pushover: config.Pushover{
+			TokenEnv: "PO_TOKEN", UserEnv: "PO_USER", Priority: "emergency",
+			Retry: "1m", Expire: "30m", Device: "phone",
+		}},
+	}
+	encoded, err := json.Marshal(steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `{"imessage":{"to":"+15551234567"}}`) {
+		t.Fatalf("imessage.to dropped from JSON: %s", encoded)
+	}
+	var decoded []config.NotifyStep
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded, steps) {
+		t.Fatalf("round-trip mismatch:\ngot:  %+v\nwant: %+v", decoded, steps)
+	}
+}
+
+// Regression: overriding notify.via with a single route must keep inherited
+// fallback_on and fallback_notice whenever notify.levels still has a cascade.
+func TestSingleRouteViaOverridePreservesFallbackWhenLevelsCascade(t *testing.T) {
+	input := fixture(t)
+	writeFile(t, filepath.Join(input.UserConfigDir, "tell", "config.yaml"), `
+notify:
+  via: [desktop, stderr]
+  fallback_on: [not_sent, failed]
+  fallback_notice: title
+  levels:
+    critical: [alert, stderr]
+`)
+	writeFile(t, filepath.Join(filepath.Dir(input.CWD), "worktree-metadata", "tell.yaml"), "notify: {via: desktop}\n")
+	cfg, err := config.Load(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Notify.Via != "desktop" || len(cfg.Notify.Steps) != 0 {
+		t.Fatalf("unexpected notify.via: %+v", cfg.Notify)
+	}
+	if !reflect.DeepEqual(cfg.Notify.FallbackOn, []string{"not_sent", "failed"}) || cfg.Notify.FallbackNotice != "title" {
+		t.Fatalf("fallback settings were wiped despite level cascade: %+v", cfg.Notify)
+	}
+
+	input.Overrides = map[string]config.Value{"notify.via": {Text: "stderr", Source: "flag:--via"}}
+	cfg, err = config.Load(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.Notify.FallbackOn, []string{"not_sent", "failed"}) || cfg.Notify.FallbackNotice != "title" {
+		t.Fatalf("flag override wiped fallback settings despite level cascade: %+v", cfg.Notify)
+	}
+}

@@ -35,6 +35,9 @@ func NewServer(input config.Input, version string, stderr io.Writer) *protocol.S
 		if failure != nil {
 			return failureResult("notify", cfg.Notify.Via, failure)
 		}
+		if args["via"] == "alert" {
+			return deliveryResult("notify", delivery.NewResult(cfg.Notify.Via, "usage", "invalid_override", "alert route is not permitted via MCP"))
+		}
 		cfg, err = config.Load(inputWithOverrides(input, args, "notify"))
 		if err != nil {
 			return deliveryResult("notify", delivery.NewResult("", "config", "invalid_config", "could not load notification configuration; run tell config check"))
@@ -210,7 +213,7 @@ func notifySchema(allowTargets bool) map[string]any {
 		"level":   enumProperty("Optional urgency; personal configuration chooses its routes", "low", "normal", "high", "critical"),
 	}
 	if allowTargets {
-		properties["via"] = enumProperty("Optional configured notification route", "stderr", "desktop", "apprise", "shoutrrr", "imessage", "command", "herdr")
+		properties["via"] = enumProperty("Optional configured notification route", "stderr", "desktop", "apprise", "shoutrrr", "pushover", "imessage", "command", "herdr")
 		properties["herdr_session"] = objectProperty("Optional Herdr session selector")
 		properties["apprise_tag"] = objectProperty("Optional Apprise tag selector")
 		properties["apprise_config"] = objectProperty("Optional local Apprise config file selector")

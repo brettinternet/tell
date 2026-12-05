@@ -272,6 +272,31 @@ exit 1
 			}
 		}
 	}
+	viaProp := toolProperties(t, tools["notify"])["via"].(map[string]any)
+	viaEnum := viaProp["enum"].([]any)
+	hasPushover, hasAlert := false, false
+	for _, v := range viaEnum {
+		if v == "pushover" {
+			hasPushover = true
+		}
+		if v == "alert" {
+			hasAlert = true
+		}
+	}
+	if !hasPushover || hasAlert {
+		t.Fatalf("notify via schema enum = %v, want pushover included and alert excluded", viaEnum)
+	}
+	alertDenied := callTool(t, client, "notify", map[string]any{"message": "must-not-block", "via": "alert"})
+	assertFailure(t, alertDenied, "usage", "invalid_override")
+	writeConfig(t, configPath, configText+"pushover:\n  token_env: MCP_PO_TOKEN\n  user_env: MCP_PO_USER\n")
+	t.Setenv("MCP_PO_TOKEN", "")
+	t.Setenv("MCP_PO_USER", "")
+	pushoverCall := callTool(t, client, "notify", map[string]any{"message": "pushover-body", "via": "pushover"})
+	assertFailure(t, pushoverCall, "not_sent", "invalid_config")
+	if structured(t, pushoverCall)["route"] != "pushover" {
+		t.Fatalf("pushover MCP override did not route to pushover: %+v", structured(t, pushoverCall))
+	}
+	writeConfig(t, configPath, configText)
 
 	writeConfig(t, configPath, "mcp: {agent_targets: true}\nnotify:\n  via:\n    - apprise: {tag: mcp-first}\n    - stderr\nsend:\n  via: hcom\n  to: reviewer\n  from: automation\n")
 	serverStderr.Reset()

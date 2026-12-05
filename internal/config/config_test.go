@@ -626,3 +626,55 @@ func TestInitPreservesExistingFiles(t *testing.T) {
 		t.Fatal("init accepted a symlink")
 	}
 }
+
+// Regression: listen.routes[].notify supports pushover (with required env vars)
+// and rejects both explicit and inherited blocking alert steps.
+func TestListenNotifyPushoverAndAlertRejection(t *testing.T) {
+	base := `
+listen:
+  slack:
+    app_token_env: SLACK_APP_TOKEN
+  routes:
+    - name: page
+      source: slack
+      type: app_mention
+      notify:
+        message: "event ${id}"
+        via: pushover
+`
+	input := fixture(t)
+	writeFile(t, filepath.Join(input.UserConfigDir, "tell", "config.yaml"), base)
+	if _, err := config.Load(input); err == nil || !strings.Contains(err.Error(), "pushover") {
+		t.Fatalf("pushover route without env vars was accepted: %v", err)
+	}
+
+	writeFile(t, filepath.Join(input.UserConfigDir, "tell", "config.yaml"), base+"\npushover:\n  token_env: PO_TOKEN\n  user_env: PO_USER\n")
+	if _, err := config.Load(input); err != nil {
+		t.Fatalf("valid pushover listener route failed: %v", err)
+	}
+
+	inheritedBase := `
+listen:
+  slack:
+    app_token_env: SLACK_APP_TOKEN
+  routes:
+    - name: inherited
+      source: slack
+      type: app_mention
+      notify:
+        message: "event ${id}"
+`
+	for _, via := range []string{"alert", "[alert, stderr]"} {
+		writeFile(t, filepath.Join(input.UserConfigDir, "tell", "config.yaml"), "notify: {via: "+via+"}\n"+inheritedBase)
+		if _, err := config.Load(input); err == nil || !strings.Contains(err.Error(), "alert") {
+			t.Fatalf("listener notify inherited %s: %v", via, err)
+		}
+	}
+
+	// One-shot outbound --via alert must not break dormant listener routes.
+	writeFile(t, filepath.Join(input.UserConfigDir, "tell", "config.yaml"), "notify: {via: stderr}\n"+inheritedBase)
+	input.Overrides = map[string]config.Value{"notify.via": {Text: "alert", Source: "flag:--via"}}
+	if _, err := config.Load(input); err != nil {
+		t.Fatalf("one-shot --via alert broke dormant listener route: %v", err)
+	}
+}

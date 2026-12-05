@@ -628,6 +628,7 @@ func boolRequested(root *urfave.Command, args []string, names ...string) bool {
 	valueFlags := commandValueFlags(root)
 	requested := false
 	scope := root
+	positional := 0
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -638,9 +639,21 @@ func boolRequested(root *urfave.Command, args []string, names ...string) bool {
 			}
 			break
 		}
-		if !strings.HasPrefix(arg, "-") {
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			if scope != nil {
-				scope = scope.Command(arg)
+				if sub := scope.Command(arg); sub != nil {
+					scope = sub
+					positional = 0
+					continue
+				}
+				if scope.StopOnNthArg != nil {
+					positional++
+					if positional >= *scope.StopOnNthArg {
+						break
+					}
+					continue
+				}
+				scope = nil
 			}
 			continue
 		}

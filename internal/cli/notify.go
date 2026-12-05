@@ -31,6 +31,7 @@ func notify(ctx context.Context, cmd *urfave.Command) error {
 	if message := selectLevel(cmd, &cfg); message != "" {
 		return delivery.NewResult(route, "usage", "invalid_level", message)
 	}
+	route = cfg.Notify.Via
 	if cmd.IsSet("url") && !delivery.ValidURL(cmd.String("url")) {
 		return delivery.NewResult(route, "usage", "invalid_input", "--url must be an absolute http or https URL without credentials, whitespace, or control characters, at most 512 bytes")
 	}

@@ -208,7 +208,7 @@ the direct child, so wrappers should `exec` and never background work.
     message: "Slack event ${id}; inspect channel ${data.event.channel.id}"   # required
     title: "Channel ${data.event.channel.name} created"                     # default: project name
     type: info            # optional
-    via: desktop          # optional: stderr, desktop, apprise, shoutrrr, herdr, command; omit to use the notify cascade
+    via: desktop          # optional: stderr, desktop, apprise, shoutrrr, pushover, imessage, herdr, command; omit to use the notify cascade (cannot contain alert)
     # herdr_session, apprise_tag also allowed
 - name: inform-agent
   source: slack
@@ -222,7 +222,9 @@ the direct child, so wrappers should `exec` and never background work.
 
 Native actions use the in-process delivery pipeline. Omitted selectors inherit
 personal outbound config; a notify without `via` uses the
-[cascade](design.md#notify-fallback-cascades) within the action timeout.
+[cascade](design.md#notify-fallback-cascades) within the action timeout, and is
+rejected if `notify.via` contains a blocking `alert` step (set `via` on the
+route explicitly instead).
 Actions cannot set executables, config paths, sender, timeout, or secret policy.
 
 | Template rule | Behavior |

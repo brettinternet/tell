@@ -335,6 +335,15 @@ func TestAppriseMissingConfigIsNotSent(t *testing.T) {
 	}
 }
 
+// Regression: post-level validation failures must report the selected level's
+// route rather than the pre-level notify.via.
+func TestNotifyPostLevelValidationReportsLevelRoute(t *testing.T) {
+	environment(t)
+	writeUserConfig(t, "notify:\n  via: stderr\n  levels:\n    high: [apprise, desktop]\n")
+	code, output, diagnostics := run("--json", "notify", "--level", "high", "--url", "not-a-url", "hi")
+	assertResult(t, code, output, diagnostics, "apprise", "usage", "invalid_input")
+}
+
 func installCascadeProvider(t *testing.T, record string) {
 	t.Helper()
 	writeExecutable(t, filepath.Join(filepath.Dir(record), "apprise"), `#!/bin/sh

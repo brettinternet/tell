@@ -476,3 +476,21 @@ func TestCLIInspectionAndInit(t *testing.T) {
 		t.Fatal("init overwrote existing config")
 	}
 }
+
+// Regression: child command flags after tell run's COMMAND must never trigger
+// Tell's own --json or --no-color output modes.
+func TestRunChildFlagsDoNotTriggerTellOutputModes(t *testing.T) {
+	environment(t)
+	code, out, errOut := run("--timeout", "0s", "run", "echo", "--json")
+	if code != 1 || out != "" || !strings.Contains(errOut, "timeout") {
+		t.Fatalf("child --json triggered Tell JSON mode: code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = run("--timeout", "0s", "run", "echo", "--no-color")
+	if code != 1 || out != "" || !strings.Contains(errOut, "timeout") {
+		t.Fatalf("child --no-color altered Tell error output: code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = run("run", "echo", "--json", "--no-color")
+	if code != 0 || strings.TrimSpace(out) != "--json --no-color" || !strings.Contains(errOut, "echo --json --no-color finished in") {
+		t.Fatalf("run did not pass child flags verbatim: code=%d out=%q err=%q", code, out, errOut)
+	}
+}

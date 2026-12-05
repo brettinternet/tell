@@ -163,6 +163,19 @@ func (n Notify) cascades() bool {
 	return false
 }
 
+// ContainsRoute reports whether notify.via or any step in its cascade uses route.
+func (n Notify) ContainsRoute(route string) bool {
+	if len(n.Steps) > 0 {
+		for _, step := range n.Steps {
+			if step.Via == route {
+				return true
+			}
+		}
+		return false
+	}
+	return n.Via == route
+}
+
 func (n *Notify) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Via            json.RawMessage        `json:"via"`
@@ -212,7 +225,7 @@ func (s *NotifyStep) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		s.Config, s.Tag, s.Format = values["config"], values["tag"], values["format"]
-		s.UrlsEnv, s.Session, s.Wait = values["urls_env"], values["session"], values["wait"]
+		s.UrlsEnv, s.Session, s.To, s.Wait = values["urls_env"], values["session"], values["to"], values["wait"]
 		s.Pushover = Pushover{TokenEnv: values["token_env"], UserEnv: values["user_env"], Priority: values["priority"], Retry: values["retry"], Expire: values["expire"], Device: values["device"]}
 	}
 	return nil
@@ -234,6 +247,9 @@ func (s NotifyStep) MarshalJSON() ([]byte, error) {
 	}
 	if s.Session != "" {
 		options["session"] = s.Session
+	}
+	if s.To != "" {
+		options["to"] = s.To
 	}
 	if s.Wait != "" {
 		options["wait"] = s.Wait
@@ -390,9 +406,9 @@ func validateRouteSyntax(routes []Route) error {
 					return errors.New("listen.routes notify via is invalid")
 				}
 				switch route.Notify.Via {
-				case "stderr", "desktop", "apprise", "shoutrrr", "imessage", "herdr", "command":
+				case "stderr", "desktop", "apprise", "shoutrrr", "pushover", "imessage", "herdr", "command":
 				default:
-					return errors.New("listen.routes notify via must be stderr, desktop, apprise, shoutrrr, imessage, herdr, or command" + DidYouMean(route.Notify.Via, "stderr", "desktop", "apprise", "shoutrrr", "imessage", "herdr", "command"))
+					return errors.New("listen.routes notify via must be stderr, desktop, apprise, shoutrrr, pushover, imessage, herdr, or command" + DidYouMean(route.Notify.Via, "stderr", "desktop", "apprise", "shoutrrr", "pushover", "imessage", "herdr", "command"))
 				}
 			}
 			if route.Notify.HerdrSession != "" && !validTemplateFreeSelector(route.Notify.HerdrSession) {
@@ -476,6 +492,14 @@ func validateRoutes(cfg Config) error {
 		}
 		if route.Notify != nil && route.Notify.Via == "imessage" && cfg.IMessage.To == "" {
 			return errors.New("listen.routes notify via imessage requires imessage.to")
+		}
+		if route.Notify != nil && route.Notify.Via == "pushover" {
+			if err := cfg.Pushover.validate(); err != nil {
+				return fmt.Errorf("listen.routes notify via pushover: %w", err)
+			}
+		}
+		if route.Notify != nil && route.Notify.Via == "" && cfg.Notify.ContainsRoute("alert") {
+			return errors.New("listen.routes notify without via cannot inherit an alert step from notify.via; set listen.routes notify via explicitly")
 		}
 		if route.Send != nil {
 			via := route.Send.Via
@@ -578,7 +602,7 @@ func Load(input Input) (Config, error) {
 		if err := cfg.apply(key, value.Text, input.CWD, value.Source); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", strings.TrimPrefix(strings.TrimPrefix(value.Source, "flag:"), "env:"), err)
 		}
-		outboundSelectorFlag := strings.HasPrefix(value.Source, "flag:") && (key == "send.via" || key == "send.to")
+		outboundSelectorFlag := strings.HasPrefix(value.Source, "flag:") && (key == "notify.via" || key == "send.via" || key == "send.to")
 		if !outboundSelectorFlag {
 			if err := listenerCfg.apply(key, value.Text, input.CWD, value.Source); err != nil {
 				return Config{}, fmt.Errorf("%s: %w", strings.TrimPrefix(strings.TrimPrefix(value.Source, "flag:"), "env:"), err)
@@ -869,15 +893,18 @@ func (cfg *Config) apply(key, value, base, source string) error {
 		case "stderr", "desktop", "alert", "apprise", "shoutrrr", "imessage", "pushover", "herdr", "command":
 			cfg.Notify.Via = value
 			cfg.Notify.Steps = nil
-			// A single route replaces any lower cascade with its fallback settings;
-			// settings from the same file stay and fail validation.
-			if cfg.Origins["notify.fallback_on"] != source {
-				cfg.Notify.FallbackOn, cfg.Notify.FallbackOnSet = nil, false
-				cfg.Origins["notify.fallback_on"] = "default"
-			}
-			if cfg.Origins["notify.fallback_notice"] != source {
-				cfg.Notify.FallbackNotice, cfg.Notify.NoticeSet = "", false
-				cfg.Origins["notify.fallback_notice"] = "default"
+			// A single route replaces any lower cascade with its fallback settings,
+			// unless notify.levels still carries a cascade; settings from the same
+			// file stay and fail validation.
+			if !cfg.Notify.cascades() {
+				if cfg.Origins["notify.fallback_on"] != source {
+					cfg.Notify.FallbackOn, cfg.Notify.FallbackOnSet = nil, false
+					cfg.Origins["notify.fallback_on"] = "default"
+				}
+				if cfg.Origins["notify.fallback_notice"] != source {
+					cfg.Notify.FallbackNotice, cfg.Notify.NoticeSet = "", false
+					cfg.Origins["notify.fallback_notice"] = "default"
+				}
 			}
 		default:
 			return errors.New("notify.via must be stderr, desktop, alert, apprise, shoutrrr, imessage, pushover, herdr, command, or an ordered route list" + DidYouMean(value, notifyRoutes...))
