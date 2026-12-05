@@ -18,7 +18,7 @@ mise trust && mise exec -- task init   # pinned tools, Go modules, Lefthook hook
 | `task test` / `task race` | unit tests, with race detector |
 | `task smoke` | test the built binary in an isolated environment |
 | `task security` | Gitleaks over history, govulncheck |
-| `task ci` | all of the above; CI runs it on Linux and macOS |
+| `task ci` | `security`, `check`, `race`, and `smoke` in parallel; CI runs it on Linux and `race`/`smoke` on macOS |
 | `task check:staged` | format and re-stage Go, scan the staged snapshot |
 | `task changelog` | write CHANGELOG.md from Conventional Commits |
 | `task backlog` / `task backlog:next` | ready, unclaimed work |

@@ -61,7 +61,12 @@ func TestGitHubActionFixtureProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(os.Getenv("TELL_GITHUB_CAPTURE_FILE"), result, 0600); err != nil {
+	target := os.Getenv("TELL_GITHUB_CAPTURE_FILE")
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, result, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, target); err != nil {
 		t.Fatal(err)
 	}
 }

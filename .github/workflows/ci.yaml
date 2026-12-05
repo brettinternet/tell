@@ -20,15 +20,25 @@ jobs:
   go:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            fetch-depth: 0
+            mise-tools: go task gitleaks git-cliff staticcheck go:golang.org/x/vuln/cmd/govulncheck
+            command: task ci
+          - os: macos-latest
+            fetch-depth: 1
+            mise-tools: go task
+            command: task -p race smoke
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ matrix.fetch-depth }}
           persist-credentials: false
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          install_args: ${{ matrix.mise-tools }}
       - name: Resolve Go caches
         id: go-cache
         run: |
@@ -36,13 +46,20 @@ jobs:
             echo "build=$(go env GOCACHE)"
             echo "modules=$(go env GOMODCACHE)"
             echo "version=$(go env GOVERSION)"
+            if [ "$RUNNER_OS" = Linux ]; then
+              echo "staticcheck=${XDG_CACHE_HOME:-$HOME/.cache}/staticcheck"
+            fi
           } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.go-cache.outputs.modules }}
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ steps.go-cache.outputs.build }}
-            ${{ steps.go-cache.outputs.modules }}
-          key: ${{ runner.os }}-go-${{ steps.go-cache.outputs.version }}-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-${{ steps.go-cache.outputs.version }}-
-      - run: task ci
+            ${{ steps.go-cache.outputs.staticcheck }}
+          key: ${{ runner.os }}-gobuild-v2-${{ steps.go-cache.outputs.version }}-${{ hashFiles('go.sum') }}
+      - run: ${{ matrix.command }}
