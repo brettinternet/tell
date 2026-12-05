@@ -9,10 +9,11 @@ import (
 )
 
 type Listen struct {
-	Slack  *Slack  `json:"slack,omitempty"`
-	GitHub *GitHub `json:"github,omitempty"`
-	HTTP   *HTTP   `json:"http,omitempty"`
-	Routes []Route `json:"-"`
+	Slack    *Slack          `json:"slack,omitempty"`
+	GitHub   *GitHub         `json:"github,omitempty"`
+	Pushover *ListenPushover `json:"pushover,omitempty"`
+	HTTP     *HTTP           `json:"http,omitempty"`
+	Routes   []Route         `json:"-"`
 }
 
 type Slack struct {
@@ -22,6 +23,10 @@ type Slack struct {
 type GitHub struct {
 	SecretEnv     string  `json:"secret_env"`
 	RepositoryIDs []int64 `json:"repository_ids"`
+}
+
+type ListenPushover struct {
+	CallbackSecretEnv string `json:"callback_secret_env"`
 }
 
 type HTTP struct {
@@ -87,8 +92,8 @@ func validateRouteSyntax(routes []Route) error {
 			return errors.New("listen.routes names must be unique")
 		}
 		names[route.Name] = true
-		if (route.Source != "slack" && route.Source != "github") || route.Type == "" || len(route.Type) > 128 || strings.ContainsFunc(route.Type, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-			return errors.New("listen.routes source must be slack or github and type must be a nonempty safe value")
+		if (route.Source != "slack" && route.Source != "github" && route.Source != "pushover") || route.Type == "" || len(route.Type) > 128 || strings.ContainsFunc(route.Type, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return errors.New("listen.routes source must be slack, github, or pushover and type must be a nonempty safe value")
 		}
 		if route.Source == "github" && !githubEventName.MatchString(route.Type) {
 			return errors.New("listen.routes GitHub type must match [a-z][a-z0-9_]{0,127}")
@@ -207,6 +212,10 @@ func validateRoutes(cfg Config) error {
 		case "github":
 			if cfg.Listen.GitHub == nil {
 				return errors.New("listen.routes reference github, but listen.github is not configured")
+			}
+		case "pushover":
+			if cfg.Listen.Pushover == nil {
+				return errors.New("listen.routes reference pushover, but listen.pushover is not configured")
 			}
 		default:
 			return errors.New("listen.routes reference an unconfigured source")

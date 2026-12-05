@@ -71,9 +71,9 @@ const (
 // fields is the file schema: every accepted dotted key and how it parses.
 var fields = map[string]fieldKind{
 	"version": fieldVersion,
-	"listen":  fieldListen, "listen.slack": fieldListen, "listen.github": fieldListen, "listen.http": fieldListen,
+	"listen":  fieldListen, "listen.slack": fieldListen, "listen.github": fieldListen, "listen.pushover": fieldListen, "listen.http": fieldListen,
 	"listen.routes": fieldRoutes, "listen.github.repository_ids": fieldRepositoryIDs,
-	"listen.slack.app_token_env": fieldString, "listen.github.secret_env": fieldString, "listen.http.addr": fieldString,
+	"listen.slack.app_token_env": fieldString, "listen.github.secret_env": fieldString, "listen.pushover.callback_secret_env": fieldString, "listen.http.addr": fieldString,
 	"notify": fieldMapping, "notify.desktop": fieldMapping, "apprise": fieldMapping, "shoutrrr": fieldMapping, "imessage": fieldMapping,
 	"pushover": fieldMapping, "herdr": fieldMapping, "send": fieldMapping, "secrets": fieldMapping, "mcp": fieldMapping,
 	"notify.via": fieldNotifyVia, "notify.levels": fieldNotifyLevels, "notify.fallback_on": fieldFallbackOn, "notify.fallback_notice": fieldString,

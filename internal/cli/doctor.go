@@ -69,6 +69,13 @@ func doctor(ctx context.Context, cmd *urfave.Command) error {
 		}
 		routes = append(routes, inbound)
 	}
+	if cfg.Listen.Pushover != nil {
+		inbound := delivery.Readiness{Route: "listen/pushover", Ready: os.Getenv(cfg.PushoverCallbackSecretEnv()) != "", Reason: "local_config_only"}
+		if !inbound.Ready {
+			inbound.Reason = "missing_listener_credential"
+		}
+		routes = append(routes, inbound)
+	}
 	return &doctorReport{SchemaVersion: 1, Selected: cfg.Notify.Via, SelectedSend: selectedSend, Ready: ready, Cascade: len(cfg.Notify.Steps) > 0, Steps: steps, Routes: routes}
 }
 
@@ -108,10 +115,14 @@ func humanReason(route, reason, fallback string) string {
 	}
 	switch reason {
 	case "missing_listener_credential":
-		if route == "listen/github" {
+		switch route {
+		case "listen/github":
 			return "set the configured listen.github.secret_env variable; readiness is local only, not authentication"
+		case "listen/pushover":
+			return "set the configured listen.pushover.callback_secret_env variable; readiness is local only, not authentication"
+		default:
+			return "set the configured listen.slack.app_token_env variable; readiness is local only, not authentication"
 		}
-		return "set the configured listen.slack.app_token_env variable; readiness is local only, not authentication"
 	case "missing_command":
 		return "set notify.command to an executable and arguments in personal config"
 	case "command_not_executable":

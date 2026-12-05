@@ -23,6 +23,14 @@ func (cfg Config) GitHubSecretEnv() string {
 	return cfg.Listen.GitHub.SecretEnv
 }
 
+// PushoverCallbackSecretEnv returns a name, never its credential value.
+func (cfg Config) PushoverCallbackSecretEnv() string {
+	if cfg.Listen.Pushover == nil {
+		return ""
+	}
+	return cfg.Listen.Pushover.CallbackSecretEnv
+}
+
 // HTTPAddr returns the safe loopback default even when no override is set.
 func (cfg Config) HTTPAddr() string {
 	if cfg.Listen.HTTP == nil || cfg.Listen.HTTP.Addr == "" {
@@ -66,6 +74,9 @@ func (cfg Config) ChildEnv(env []string) []string {
 	if name := cfg.GitHubSecretEnv(); name != "" {
 		secrets[name] = true
 	}
+	if name := cfg.PushoverCallbackSecretEnv(); name != "" {
+		secrets[name] = true
+	}
 	return stripEnv(env, secrets)
 }
 
@@ -80,6 +91,7 @@ func (cfg Config) ProviderEnv(env []string) []string {
 	}
 	add(cfg.SlackTokenEnv())
 	add(cfg.GitHubSecretEnv())
+	add(cfg.PushoverCallbackSecretEnv())
 	add(cfg.Pushover.TokenEnv)
 	add(cfg.Pushover.UserEnv)
 	add(cfg.Shoutrrr.UrlsEnv)

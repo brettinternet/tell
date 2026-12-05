@@ -117,3 +117,61 @@ func TestGitHubRoutesRequireConfiguredSource(t *testing.T) {
 		t.Fatal("accepted a GitHub route without a configured source")
 	}
 }
+
+func TestPushoverListenPersonalConfigurationAndCredentialIsolation(t *testing.T) {
+	input := fixture(t)
+	file := filepath.Join(input.CWD, "pushover-listen.yaml")
+	input.File = &file
+	writeFile(t, file, `listen:
+  pushover:
+    callback_secret_env: TELL_PUSHOVER_CALLBACK_SECRET
+  routes:
+    - name: ack-incident
+      source: pushover
+      type: acknowledged
+      run: [/bin/true]
+`)
+	cfg, err := config.Load(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PushoverCallbackSecretEnv() != "TELL_PUSHOVER_CALLBACK_SECRET" || cfg.HTTPAddr() != "127.0.0.1:8787" {
+		t.Fatalf("Pushover listen config/defaults were not loaded: %+v", cfg.Listen)
+	}
+	if cfg.Values()["listen.pushover.callback_secret_env"] != "TELL_PUSHOVER_CALLBACK_SECRET" {
+		t.Fatalf("callback_secret_env was not inspectable: %+v", cfg.Values())
+	}
+	t.Setenv("TELL_PUSHOVER_CALLBACK_SECRET", "sensitive-pushover-hmac-secret")
+	child := cfg.ChildEnv([]string{"TELL_PUSHOVER_CALLBACK_SECRET=sensitive-pushover-hmac-secret", "KEEP=visible"})
+	if !reflect.DeepEqual(child, []string{"KEEP=visible"}) {
+		t.Fatalf("inbound Pushover credential reached ChildEnv: %q", child)
+	}
+	provider := cfg.ProviderEnv([]string{"TELL_PUSHOVER_CALLBACK_SECRET=sensitive-pushover-hmac-secret", "KEEP=visible"})
+	if !reflect.DeepEqual(provider, []string{"KEEP=visible"}) {
+		t.Fatalf("inbound Pushover credential reached ProviderEnv: %q", provider)
+	}
+	encoded, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "sensitive-pushover-hmac-secret") {
+		t.Fatalf("secret leaked from configuration snapshot: %s", encoded)
+	}
+
+	for _, invalid := range []string{
+		"listen: {pushover: {}}\n",
+		"listen: {pushover: {callback_secret_env: 'literal-secret'}}\n",
+		"listen: {routes: [{name: orphan, source: pushover, type: acknowledged, run: [/bin/true]}]}\n",
+	} {
+		writeFile(t, file, invalid)
+		if _, err := config.Load(input); err == nil || strings.Contains(err.Error(), "literal-secret") {
+			t.Errorf("invalid Pushover listen config accepted or value leaked (%q): %v", invalid, err)
+		}
+	}
+
+	sharedInput := fixture(t)
+	writeFile(t, filepath.Join(sharedInput.CWD, "tell.yaml"), "listen: {pushover: {callback_secret_env: PO_SECRET}}\n")
+	if _, err := config.Load(sharedInput); err == nil || !strings.Contains(err.Error(), "personal") {
+		t.Fatalf("shared tell.yaml accepted listen.pushover: %v", err)
+	}
+}

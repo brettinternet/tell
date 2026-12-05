@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -105,16 +106,22 @@ func (r *httpRouter) serve(ctx context.Context, a *admission, receipts map[strin
 	for _, route := range r.routes {
 		emit(route.source, "connecting")
 	}
-	handlers := make(map[string]http.Handler, len(r.routes))
+	exact := make(map[string]http.Handler, len(r.routes))
+	var prefixes []httpPrefixRoute
 	for _, route := range r.routes {
 		receipt := receipts[route.source]
 		if receipt == nil {
 			receipt = func(Envelope, string) {}
 		}
-		handlers[route.path] = route.handler(a, receipt, r.readers)
+		handler := route.handler(a, receipt, r.readers)
+		if strings.HasSuffix(route.path, "/") {
+			prefixes = append(prefixes, httpPrefixRoute{prefix: route.path, handler: handler})
+		} else {
+			exact[route.path] = handler
+		}
 	}
 	server := &http.Server{
-		Handler:                      httpRouterHandler(handlers),
+		Handler:                      httpRouterHandler(exact, prefixes),
 		DisableGeneralOptionsHandler: true,
 		ReadHeaderTimeout:            httpReadTimeout,
 		ReadTimeout:                  httpReadTimeout,
@@ -152,18 +159,28 @@ func (r *httpRouter) serve(ctx context.Context, a *admission, receipts map[strin
 	}
 }
 
-func httpRouterHandler(routes map[string]http.Handler) http.Handler {
+type httpPrefixRoute struct {
+	prefix  string
+	handler http.Handler
+}
+
+func httpRouterHandler(exact map[string]http.Handler, prefixes []httpPrefixRoute) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.EscapedPath() != r.URL.Path {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		handler, ok := routes[r.URL.Path]
-		if !ok {
-			w.WriteHeader(http.StatusNotFound)
+		if handler, ok := exact[r.URL.Path]; ok {
+			handler.ServeHTTP(w, r)
 			return
 		}
-		handler.ServeHTTP(w, r)
+		for _, route := range prefixes {
+			if strings.HasPrefix(r.URL.Path, route.prefix) {
+				route.handler.ServeHTTP(w, r)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
 	})
 }
 

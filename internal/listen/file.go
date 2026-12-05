@@ -131,7 +131,7 @@ func storedEnvelope(line []byte) (Envelope, []byte, string) {
 		}
 	}
 	var e Envelope
-	if json.Unmarshal(line, &e) != nil || e.SchemaVersion != 1 || (e.Source != "slack" && e.Source != "github") || e.Data == nil {
+	if json.Unmarshal(line, &e) != nil || e.SchemaVersion != 1 || (e.Source != "slack" && e.Source != "github" && e.Source != "pushover") || e.Data == nil {
 		return Envelope{}, nil, "invalid_envelope"
 	}
 	if !metadata(e.ID, 256) || !metadata(e.Type, 128) {

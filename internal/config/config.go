@@ -164,6 +164,14 @@ func Load(input Input) (Config, error) {
 			cfg.Listen.HTTP = &HTTP{Addr: defaultListenHTTPAddr}
 		}
 	}
+	if cfg.Listen.Pushover != nil {
+		if cfg.Listen.Pushover.CallbackSecretEnv == "" {
+			return Config{}, errors.New("listen.pushover.callback_secret_env is required")
+		}
+		if cfg.Listen.HTTP == nil {
+			cfg.Listen.HTTP = &HTTP{Addr: defaultListenHTTPAddr}
+		}
+	}
 	if cfg.Listen.HTTP != nil {
 		if cfg.Listen.HTTP.Addr == "" {
 			cfg.Listen.HTTP.Addr = defaultListenHTTPAddr
@@ -216,12 +224,13 @@ func (cfg Config) Values() map[string]string {
 		"pushover.priority": cfg.Pushover.Priority, "pushover.retry": cfg.Pushover.Retry,
 		"pushover.expire": cfg.Pushover.Expire, "pushover.device": cfg.Pushover.Device,
 		"send.via": cfg.Send.Via, "send.to": cfg.Send.To, "send.from": cfg.Send.From, "secrets.policy": cfg.Secrets.Policy,
-		"mcp.agent_targets":            fmt.Sprint(cfg.MCP.AgentTargets),
-		"listen.slack.app_token_env":   cfg.SlackTokenEnv(),
-		"listen.github.secret_env":     cfg.GitHubSecretEnv(),
-		"listen.github.repository_ids": repositoryIDs(cfg.Listen.GitHub),
-		"listen.http.addr":             cfg.HTTPAddr(),
-		"listen.routes":                strconv.Itoa(len(cfg.Listen.Routes)),
+		"mcp.agent_targets":                   fmt.Sprint(cfg.MCP.AgentTargets),
+		"listen.slack.app_token_env":          cfg.SlackTokenEnv(),
+		"listen.github.secret_env":            cfg.GitHubSecretEnv(),
+		"listen.github.repository_ids":        repositoryIDs(cfg.Listen.GitHub),
+		"listen.pushover.callback_secret_env": cfg.PushoverCallbackSecretEnv(),
+		"listen.http.addr":                    cfg.HTTPAddr(),
+		"listen.routes":                       strconv.Itoa(len(cfg.Listen.Routes)),
 	}
 	for _, level := range NotifyLevels {
 		if level == "normal" {
@@ -263,6 +272,18 @@ func (cfg *Config) apply(key, value, base, source string) error {
 			cfg.Listen.GitHub = &GitHub{}
 		}
 		cfg.Listen.GitHub.SecretEnv = value
+	case "listen.pushover":
+		if cfg.Listen.Pushover == nil {
+			cfg.Listen.Pushover = &ListenPushover{}
+		}
+	case "listen.pushover.callback_secret_env":
+		if !environmentName.MatchString(value) {
+			return errors.New("listen.pushover.callback_secret_env must be an environment variable name")
+		}
+		if cfg.Listen.Pushover == nil {
+			cfg.Listen.Pushover = &ListenPushover{}
+		}
+		cfg.Listen.Pushover.CallbackSecretEnv = value
 	case "listen.http":
 		if cfg.Listen.HTTP == nil {
 			cfg.Listen.HTTP = &HTTP{Addr: defaultListenHTTPAddr}

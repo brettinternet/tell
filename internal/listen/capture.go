@@ -107,6 +107,12 @@ func Capture(ctx context.Context, opts CaptureOptions) error {
 				return err
 			}
 			specs = append(specs, spec)
+		case "pushover":
+			spec, err := pushoverSpec(source)
+			if err != nil {
+				return err
+			}
+			specs = append(specs, spec)
 		default:
 			return errors.New("unknown listener source")
 		}

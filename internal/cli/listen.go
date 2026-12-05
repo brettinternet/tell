@@ -19,15 +19,15 @@ type listenerFailure struct{ error }
 
 func listenCommand() *urfave.Command {
 	return &urfave.Command{
-		Name: "listen", Usage: "Inspect configured sources or explicitly capture events", ArgsUsage: "[slack|github...]",
-		Description: "With no source, inspect and exit without connecting. Explicit source selection starts a foreground listener.\n--print exports sensitive envelopes; --dry-run validates matching actions without delivery.\nRun actions use literal argv, receive the envelope on stdin, and have stdout/stderr discarded. Native notify/send actions use single-pass scalar envelope templates.\n\nExamples:\n  tell listen\n  tell --json listen\n  tell listen slack\n  tell listen github\n  tell listen slack github\n  tell listen --dry-run github\n  tell listen --print github\n  tell listen --dry-run --all\n  tell listen --print slack > events.ndjson\n  tell listen --dry-run --events events.ndjson",
+		Name: "listen", Usage: "Inspect configured sources or explicitly capture events", ArgsUsage: "[slack|github|pushover...]",
+		Description: "With no source, inspect and exit without connecting. Explicit source selection starts a foreground listener.\n--print exports sensitive envelopes; --dry-run validates matching actions without delivery.\nRun actions use literal argv, receive the envelope on stdin, and have stdout/stderr discarded. Native notify/send actions use single-pass scalar envelope templates.\n\nExamples:\n  tell listen\n  tell --json listen\n  tell listen slack\n  tell listen github\n  tell listen pushover\n  tell listen github pushover\n  tell listen --dry-run github\n  tell listen --print pushover\n  tell listen --dry-run --all\n  tell listen --print slack > events.ndjson\n  tell listen --dry-run --events events.ndjson",
 		Flags: []urfave.Flag{
 			&urfave.BoolFlag{Name: "all", Usage: "Start every configured source (cannot accompany source names)"},
 			&urfave.BoolFlag{Name: "print", Usage: "Export sensitive NDJSON events without matching or running actions"},
 			&urfave.BoolFlag{Name: "dry-run", Usage: "Report body-free route matches without running actions"},
 			&urfave.StringFlag{Name: "events", Usage: "With --dry-run, match --print NDJSON from `FILE` (- for stdin) instead of sources"},
 		},
-		ShellComplete: func(_ context.Context, cmd *urfave.Command) { fmt.Fprintln(cmd.Writer, "slack github") },
+		ShellComplete: func(_ context.Context, cmd *urfave.Command) { fmt.Fprintln(cmd.Writer, "slack github pushover") },
 		Action:        listenAction,
 	}
 }
@@ -42,13 +42,13 @@ func runListen(ctx context.Context, cmd *urfave.Command, capture func(context.Co
 	if cmd.Bool("print") && cmd.Bool("dry-run") {
 		return usage("--print and --dry-run cannot be combined")
 	}
-	if len(names) > 2 {
+	if len(names) > 3 {
 		return usage("select each source once; run tell listen --help")
 	}
 	seen := map[string]bool{}
 	for _, name := range names {
-		if name != "slack" && name != "github" {
-			return usage("select slack or github; run tell listen --help")
+		if name != "slack" && name != "github" && name != "pushover" {
+			return usage("select slack, github, or pushover; run tell listen --help")
 		}
 		if seen[name] {
 			return usage("select each source once; run tell listen --help")
@@ -116,6 +116,9 @@ func runListen(ctx context.Context, cmd *urfave.Command, capture func(context.Co
 		if cfg.Listen.GitHub != nil {
 			sources = append(sources, "github")
 		}
+		if cfg.Listen.Pushover != nil {
+			sources = append(sources, "pushover")
+		}
 		routes := make([]string, 0, len(cfg.Listen.Routes))
 		for _, route := range cfg.Listen.Routes {
 			routes = append(routes, route.Name)
@@ -132,6 +135,8 @@ func runListen(ctx context.Context, cmd *urfave.Command, capture func(context.Co
 					_, err = fmt.Fprintf(cmd.Writer, "Listen: slack (credential variable %s)\n", cfg.SlackTokenEnv())
 				case "github":
 					_, err = fmt.Fprintf(cmd.Writer, "Listen: github (credential variable %s; repositories %s; HTTP %s)\n", cfg.GitHubSecretEnv(), cfg.Values()["listen.github.repository_ids"], cfg.HTTPAddr())
+				case "pushover":
+					_, err = fmt.Fprintf(cmd.Writer, "Listen: pushover (credential variable %s; HTTP %s)\n", cfg.PushoverCallbackSecretEnv(), cfg.HTTPAddr())
 				}
 				if err != nil {
 					return err
@@ -151,12 +156,15 @@ func runListen(ctx context.Context, cmd *urfave.Command, capture func(context.Co
 
 	selected := names
 	if cmd.Bool("all") {
-		selected = make([]string, 0, 2)
+		selected = make([]string, 0, 3)
 		if cfg.Listen.Slack != nil {
 			selected = append(selected, "slack")
 		}
 		if cfg.Listen.GitHub != nil {
 			selected = append(selected, "github")
+		}
+		if cfg.Listen.Pushover != nil {
+			selected = append(selected, "pushover")
 		}
 		if len(selected) == 0 {
 			return errors.New("no configured listen sources")
@@ -171,6 +179,10 @@ func runListen(ctx context.Context, cmd *urfave.Command, capture func(context.Co
 		case "github":
 			if cfg.Listen.GitHub == nil {
 				return errors.New("github is not configured; set listen.github in personal config")
+			}
+		case "pushover":
+			if cfg.Listen.Pushover == nil {
+				return errors.New("pushover is not configured; set listen.pushover.callback_secret_env in personal config")
 			}
 		}
 	}
@@ -204,6 +216,12 @@ func runListen(ctx context.Context, cmd *urfave.Command, capture func(context.Co
 				return errors.New("selected GitHub credential is missing or empty; set the configured secret_env variable")
 			}
 			sources = append(sources, listen.SourceOptions{Name: "github", Secret: secret, Addr: cfg.HTTPAddr(), RepositoryIDs: append([]int64(nil), cfg.Listen.GitHub.RepositoryIDs...), Timeout: timeout})
+		case "pushover":
+			secret := os.Getenv(cfg.PushoverCallbackSecretEnv())
+			if secret == "" {
+				return errors.New("selected Pushover credential is missing or empty; set the configured callback_secret_env variable")
+			}
+			sources = append(sources, listen.SourceOptions{Name: "pushover", Secret: secret, Addr: cfg.HTTPAddr(), Timeout: timeout})
 		}
 	}
 	options := listen.CaptureOptions{Sources: sources, Out: cmd.Writer, Err: cmd.ErrWriter}

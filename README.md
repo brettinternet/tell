@@ -8,7 +8,7 @@ Send one notification to a person, or one message to an agent, then exit.
 tell notify "Build finished"                               # person: stderr, desktop, alert, Apprise, Shoutrrr, Pushover, iMessage, Herdr, or your command
 tell run go test ./...                                     # person, when the command finishes
 tell send --intent request "Triage PRs; report blockers"   # agent: hcom mailbox or idle Herdr pane
-tell listen slack github                                   # foreground: route Slack/GitHub events to actions
+tell listen slack github pushover                          # foreground: route Slack/GitHub/Pushover events to actions
 ```
 
 | Who | Owns |
@@ -477,7 +477,7 @@ phone push via ntfy or Apprise, and fallback chains.
 
 - [Configuration](docs/configuration.md): files, keys, readiness, init
 - [Design](docs/design.md): boundaries, outcomes, route behavior
-- [Listening](docs/listening.md): Slack and GitHub listener contract
+- [Listening](docs/listening.md): Slack, GitHub, and Pushover listener contract
 - [Development](docs/development.md): tasks, layout, testing, releases
 - [Changelog](CHANGELOG.md)
 

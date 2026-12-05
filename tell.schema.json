@@ -123,7 +123,7 @@
       }
     },
     "listen": {
-      "description": "Personal-only inbound configuration. Slack Socket Mode and signed GitHub repository webhooks support literal run argv and native notify/send actions with single-pass scalar envelope templates. Route lists replace whole lists. Notify actions without static via inherit notify cascades; send stays single-route.",
+      "description": "Personal-only inbound configuration. Slack Socket Mode, signed GitHub repository webhooks, and Pushover emergency-acknowledgement callbacks support literal run argv and native notify/send actions with single-pass scalar envelope templates. Route lists replace whole lists. Notify actions without static via inherit notify cascades; send stays single-route.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -158,6 +158,18 @@
             }
           }
         },
+        "pushover": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["callback_secret_env"],
+          "properties": {
+            "callback_secret_env": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Environment variable name holding the personal HMAC secret for Pushover acknowledgement callbacks, never the secret itself. Removed from every Tell child environment."
+            }
+          }
+        },
         "http": {
           "type": "object",
           "additionalProperties": false,
@@ -179,7 +191,7 @@
             "required": ["name", "source", "type"],
             "properties": {
               "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
-              "source": { "enum": ["slack", "github"] },
+              "source": { "enum": ["slack", "github", "pushover"] },
               "type": { "allOf": [{ "$ref": "#/definitions/nonBlankString" }], "maxLength": 128 },
               "match": {
                 "type": "object",

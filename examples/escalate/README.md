@@ -64,7 +64,11 @@ another emergency alert.
 | `failed` (4), `uncertain` (5) | it may have arrived; check the Pushover app before rerunning |
 
 `--pushover-callback URL` asks Pushover to call your URL on acknowledgement.
-Tell passes it literally; receiving it is up to you.
+Tell passes it literally. To cancel pending escalation tiers immediately when
+you acknowledge on your phone, point it at `tell listen pushover` (see
+[Remote acknowledgement](#remote-acknowledgement)). Without a public ingress,
+[tier.sh](tier.sh) still skips later tiers by checking `tell pushover status RECEIPT`
+once when each tier comes due.
 
 ## Timed tiers with Noon
 
@@ -134,6 +138,33 @@ after raising; clicking Acknowledge runs `ack.sh`:
 ./raise.sh 'db-primary down' 'Database down'
 tell notify --via alert --title 'Database down' 'db-primary down' && ./ack.sh 'db-primary down'
 ```
+
+## Remote acknowledgement
+
+When you have a public tunnel to `listen.http.addr` (such as `cloudflared`; see
+[Pushover acknowledgement callbacks](../../docs/listening.md#pushover-acknowledgement-callbacks)),
+`tell listen pushover` can cancel pending tiers as soon as you acknowledge in
+the Pushover app:
+
+1. Configure `listen.pushover.callback_secret_env` and route `pushover`
+   `acknowledged` events to [`ack-callback.sh`](ack-callback.sh).
+2. Run `tell listen pushover` (or `tell listen github pushover` to share one
+   loopback port and tunnel).
+3. Compute `HMAC-SHA256(secret, "inc-<hash>")` for the incident prefix and pass
+   `PUSHOVER_CALLBACK="https://hooks.example.com/pushover/inc-<hash>/<hmac>"`
+   to `raise.sh`.
+
+```sh
+prefix=inc-$(printf '%s' 'db-primary down' | shasum -a 256 | cut -c1-12)
+sig=$(printf '%s' "$prefix" | openssl dgst -sha256 -hmac "$TELL_PUSHOVER_CALLBACK_SECRET" -hex | awk '{print $NF}')
+PUSHOVER_CALLBACK="https://hooks.example.com/pushover/$prefix/$sig" ./raise.sh 'db-primary down' 'Database down'
+```
+
+When Pushover calls back, `tell listen pushover` verifies the HMAC in constant
+time, emits the `acknowledged` envelope on stdin to `ack-callback.sh`, and
+`ack-callback.sh` cancels the Pushover tag and any pending Noon tier jobs.
+Without public ingress, leave `PUSHOVER_CALLBACK` unset: `tier.sh` falls back
+to one-shot `tell pushover status RECEIPT` checks when each tier comes due.
 
 Set `LIFETIME` to how long an alert stays meaningful, since a late tier still
 sends.

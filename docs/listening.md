@@ -1,11 +1,12 @@
 # Local event integrations
 
-Tell receives Slack Socket Mode events and signed GitHub repository webhooks,
-matches personal routes, and runs one bounded action per match: a local
-command, a notification, or an inform-only agent message (TELL-26 through
-TELL-29). It owns transient connections, in-memory buffers, and duplicate
-suppression. Durable, retried, scheduled, or long-running work belongs to
-callers such as Noon. Connections recover; actions never retry or replay.
+Tell receives Slack Socket Mode events, signed GitHub repository webhooks, and
+signed Pushover emergency-acknowledgement callbacks, matches personal routes,
+and runs one bounded action per match: a local command, a notification, or an
+inform-only agent message (TELL-26 through TELL-29, TELL-33). It owns transient
+connections, in-memory buffers, and duplicate suppression. Durable, retried,
+scheduled, or long-running work belongs to callers such as Noon. Connections
+recover; actions never retry or replay.
 
 ## CLI
 
@@ -13,7 +14,7 @@ callers such as Noon. Connections recover; actions never retry or replay.
 | --- | --- | --- | --- |
 | `tell listen` | none | none | inspection summary |
 | `tell --json listen` | none | none | one body-free JSON object (`schema_version: 1`) |
-| `tell listen slack` / `github` / `slack github` | selected sources | run | stderr receipts |
+| `tell listen slack` / `github` / `pushover` / `github pushover` | selected sources | run | stderr receipts |
 | `tell listen --dry-run SOURCE…` | selected sources | match and validate only | `dry_run` receipts |
 | `tell listen --print SOURCE…` | selected sources | none, no matching | NDJSON envelopes on stdout |
 | `tell listen --print --all` | every configured source | none | NDJSON envelopes |
@@ -47,6 +48,8 @@ listen:
   github:
     secret_env: TELL_GITHUB_WEBHOOK_SECRET
     repository_ids: [123456789]
+  pushover:
+    callback_secret_env: TELL_PUSHOVER_CALLBACK_SECRET
   http:
     addr: 127.0.0.1:8787
   routes:
@@ -59,7 +62,7 @@ listen:
 
 | Key | Rule |
 | --- | --- |
-| `slack.app_token_env`, `github.secret_env` | environment variable name (`[A-Za-z_][A-Za-z0-9_]*`), never the value |
+| `slack.app_token_env`, `github.secret_env`, `pushover.callback_secret_env` | environment variable name (`[A-Za-z_][A-Za-z0-9_]*`), never the value |
 | `github.repository_ids` | required nonempty list of positive integers |
 | `http.addr` | literal loopback IPv4/IPv6 and port 1–65535; default `127.0.0.1:8787`; no DNS, wildcard, LAN, or public addresses |
 | `routes` | replaced as a whole across layers; `[]` disables inherited routes |
@@ -316,6 +319,70 @@ TLS verification, and the same secret. Do not add a transforming Worker or an
 interactive Access login; cloudflared must pass the raw body and signature
 through. Tell never starts, installs, or configures a tunnel. Automated tests
 use local HTTP only.
+
+## Pushover acknowledgement callbacks
+
+`tell listen pushover` binds `listen.http.addr` (shared with `github` when
+both are selected via `tell listen github pushover`) and serves
+`POST /pushover/<key>/<hmac>`. Inspection never binds a socket.
+
+`<key>` must match `[A-Za-z0-9._:-]{1,128}` (for example `inc-<hash>` from
+`examples/escalate/raise.sh`, keeping message bodies out of URLs) and `<hmac>`
+must be the 64-character hex `HMAC-SHA256(secret, key)`. Tell verifies the
+HMAC in constant time **before** parsing the request body.
+
+A request is accepted only with:
+
+- `POST` method (otherwise `405`, `reason=method_not_allowed`);
+- a valid path `<key>` and `HMAC-SHA256` (otherwise `401`, `reason=invalid_signature`);
+- `application/x-www-form-urlencoded` (optional UTF-8 charset) and identity encoding (otherwise `415`);
+- non-empty `receipt` and `acknowledged=1` (otherwise `400`, `reason=malformed_payload`).
+
+Accepted callbacks emit:
+
+```json
+{"schema_version":1,"source":"pushover","type":"acknowledged","id":"r…","received_at":"2026-10-17T20:59:00.123Z","data":{"key":"inc-aabbccdd","receipt":"r…","acknowledged":true,"acknowledged_at":"1760000000","acknowledged_by":"u…","acknowledged_by_device":"phone"}}
+```
+
+`202` means admitted in memory; `200` means duplicate receipt or digest within
+the 10-minute in-memory window; `503` means ingress full or shutting down.
+Responses are body-free. Diagnostics never include the secret, HMAC, key, URL
+path, receipt, or body text.
+
+Share one `cloudflared` tunnel across GitHub and Pushover on `listen.http.addr`:
+
+```yaml
+# cloudflared config.yaml
+tunnel: <TUNNEL-UUID>
+credentials-file: /Users/me/.cloudflared/<TUNNEL-UUID>.json
+ingress:
+  - hostname: hooks.example.com
+    path: ^/github$
+    service: http://127.0.0.1:8787
+  - hostname: hooks.example.com
+    path: ^/pushover/[A-Za-z0-9._:-]{1,128}/[0-9a-fA-F]{64}$
+    service: http://127.0.0.1:8787
+  - service: http_status:404
+```
+
+Then route `pushover` acknowledgements to
+[`examples/escalate/ack-callback.sh`](../examples/escalate/ack-callback.sh):
+
+```yaml
+listen:
+  pushover:
+    callback_secret_env: TELL_PUSHOVER_CALLBACK_SECRET
+  routes:
+    - name: ack-escalation
+      source: pushover
+      type: acknowledged
+      run: [/path/to/examples/escalate/ack-callback.sh]
+```
+
+**No public ingress fallback:** if you do not run a tunnel or `tell listen pushover`,
+later escalation tiers can still skip themselves without polling by running
+`tell pushover status RECEIPT` once when each tier comes due (see
+[`examples/escalate/tier.sh`](../examples/escalate/tier.sh)).
 
 ## References
 

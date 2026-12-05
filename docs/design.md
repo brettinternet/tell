@@ -191,7 +191,7 @@ acknowledged in the app); the caller stores the receipt, not Tell.
 
 ## Listeners
 
-`tell listen slack` and `tell listen github` are explicit foreground processes
+`tell listen slack`, `tell listen github`, and `tell listen pushover` are explicit foreground processes
 with bounded in-memory ingress, duplicate suppression, and a four-slot action
 executor. Acknowledgments mean transport receipt, not durability: restart,
 sleep, or overflow can lose events, and actions never retry. Inbound

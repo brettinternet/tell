@@ -343,7 +343,7 @@ func TestGitHubInspectionAndDoctorNeverBind(t *testing.T) {
 	var suggestions bytes.Buffer
 	completion.Writer = &suggestions
 	completion.ShellComplete(context.Background(), completion)
-	if strings.TrimSpace(suggestions.String()) != "slack github" {
+	if strings.TrimSpace(suggestions.String()) != "slack github pushover" {
 		t.Fatalf("source completion omitted supported names: %q", suggestions.String())
 	}
 }
@@ -389,5 +389,60 @@ func TestGitHubSelectedSecretAndBindFailuresHappenBeforeCapture(t *testing.T) {
 	}
 	if strings.Contains(out.String()+diag.String(), "do-not-print-webhook-secret") {
 		t.Fatal("bind failure leaked selected webhook secret")
+	}
+}
+
+func TestPushoverListenInspectionAndDoctorNeverBind(t *testing.T) {
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := probe.Addr().String()
+	_ = probe.Close()
+
+	file := filepath.Join(t.TempDir(), "pushover-listen.yaml")
+	configuration := fmt.Sprintf(`listen:
+  pushover:
+    callback_secret_env: TELL_PUSHOVER_CALLBACK_SECRET
+  http: {addr: %q}
+  routes:
+    - name: ack-incident
+      source: pushover
+      type: acknowledged
+      run: [/bin/true]
+`, addr)
+	if err := os.WriteFile(file, []byte(configuration), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TELL_PUSHOVER_CALLBACK_SECRET", "private-pushover-callback-secret")
+	for _, args := range [][]string{nil, {"listen"}, {"--json", "listen"}, {"config"}, {"doctor"}} {
+		var out, diag bytes.Buffer
+		if code := Run(context.Background(), append([]string{"tell", "--config", file}, args...), config.BuildOpts{}, &out, &diag); code != 0 {
+			t.Errorf("%v failed: %d %s", args, code, diag.String())
+		}
+		if strings.Contains(out.String()+diag.String(), "private-pushover-callback-secret") {
+			t.Fatalf("inspection exposed callback secret for %v", args)
+		}
+		if len(args) == 1 && args[0] == "listen" {
+			want := fmt.Sprintf("Listen: pushover (credential variable TELL_PUSHOVER_CALLBACK_SECRET; HTTP %s)", addr)
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("listen inspection output missing expected summary %q: %s", want, out.String())
+			}
+		}
+	}
+	t.Setenv("TELL_PUSHOVER_CALLBACK_SECRET", "")
+	var doctorOut, doctorErr bytes.Buffer
+	if code := Run(context.Background(), []string{"tell", "--config", file, "doctor"}, config.BuildOpts{}, &doctorOut, &doctorErr); code != 0 || !strings.Contains(doctorOut.String(), "listen/pushover: not ready") {
+		t.Fatalf("missing Pushover callback secret doctor output: %d %s %s", code, doctorOut.String(), doctorErr.String())
+	}
+	check, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("inspection unexpectedly bound Pushover listener: %v", err)
+	}
+	_ = check.Close()
+
+	var out, diag bytes.Buffer
+	if code := Run(context.Background(), []string{"tell", "--config", file, "listen", "pushover"}, config.BuildOpts{}, &out, &diag); code != 1 || !strings.Contains(diag.String(), "selected Pushover credential is missing") {
+		t.Fatalf("missing selected Pushover secret result=%d stderr=%s", code, diag.String())
 	}
 }

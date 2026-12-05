@@ -167,6 +167,7 @@ does not change the project; no repository code runs.
 | `listen.slack.app_token_env` | — | — | — |
 | `listen.github.secret_env` | — | — | — |
 | `listen.github.repository_ids` | — | — | — |
+| `listen.pushover.callback_secret_env` | — | — | — |
 | `listen.http.addr` | `127.0.0.1:8787` | — | — |
 | `listen.routes` | — | — | — |
 | `mcp.agent_targets` | `false` | `TELL_MCP_AGENT_TARGETS` | `--mcp-agent-targets` |
@@ -253,7 +254,8 @@ Removed settings are rejected: `notify.via: stdout`, `hcom.to`, `TELL_HCOM_TO`
 Third-party delivery provider subprocesses (`apprise`, `herdr`, `hcom`,
 `osascript`, `notify-send`, `Tell.app`, `notify.command`, and `doctor` probes)
 strip all configured inbound and outbound credential variables
-(`listen.slack.app_token_env`, `listen.github.secret_env`, `pushover.token_env`,
+(`listen.slack.app_token_env`, `listen.github.secret_env`,
+`listen.pushover.callback_secret_env`, `pushover.token_env`,
 `pushover.user_env`, `shoutrrr.urls_env`, and per-step `urls_env`, `token_env`,
 and `user_env` across `notify.via` and `notify.levels`), passing `APPRISE_URLS`
 only to an Apprise step that explicitly selects it. Listener `listen.routes[].run`
