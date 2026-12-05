@@ -87,7 +87,10 @@ func runListen(ctx context.Context, cmd *urfave.Command, capture func(context.Co
 		}
 	}
 	if fromFile {
-		input := io.Reader(os.Stdin)
+		input := cmd.Reader
+		if input == nil {
+			input = os.Stdin
+		}
 		if path := cmd.String("events"); path != "-" {
 			file, err := os.Open(path)
 			if err != nil {
@@ -96,9 +99,12 @@ func runListen(ctx context.Context, cmd *urfave.Command, capture func(context.Co
 			defer file.Close()
 			input = file
 		}
-		// Receipts already name each malformed line; exit 1 without a message.
+		// Receipts already name each malformed line; exit 1 without an extra message.
 		if err := capture(ctx, listen.CaptureOptions{From: input, Out: cmd.Writer, Err: cmd.ErrWriter, OnEvent: dryRun}); err != nil {
-			return &listenerFailure{err}
+			if errors.Is(err, listen.ErrMalformedInput) {
+				return &listenerFailure{err}
+			}
+			return fmt.Errorf("cannot read --events input: %w", err)
 		}
 		return nil
 	}

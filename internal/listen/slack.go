@@ -4,17 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
+)
+
+const (
+	defaultSlackPingInterval = 30 * time.Second
+	defaultSlackPingTimeout  = 10 * time.Second
 )
 
 // SlackOptions contains invocation-owned streams and credentials, never printable configuration.
@@ -26,28 +29,6 @@ type SlackOptions struct {
 	OnStop   func()
 }
 
-type SourceOptions struct {
-	Name          string
-	Token         string
-	Secret        string
-	Addr          string
-	RepositoryIDs []int64
-	Timeout       time.Duration
-}
-
-type CaptureOptions struct {
-	Sources []SourceOptions
-	// From replaces sources with exported NDJSON envelopes; it requires OnEvent.
-	From     io.Reader
-	Out, Err io.Writer
-	OnEvent  func(Envelope, func(route, outcome, reason string), io.Writer)
-	OnStop   func()
-}
-
-type sourceSpec struct {
-	name    string
-	prepare func() (func(context.Context, *admission, func(Envelope, string)) error, error)
-}
 type transport struct {
 	endpoint      string
 	client        *http.Client
@@ -56,6 +37,8 @@ type transport struct {
 	now           func() time.Time
 	jitter        func(time.Duration) time.Duration
 	outputTimeout time.Duration
+	pingInterval  time.Duration
+	pingTimeout   time.Duration
 }
 
 func production() transport {
@@ -77,9 +60,16 @@ func production() transport {
 				}
 			}
 			return conn, err
-		}, wait: wait, now: time.Now, jitter: func(d time.Duration) time.Duration { return d + time.Duration(rand.Int64N(int64(d/5)+1)) }, outputTimeout: 5 * time.Second,
+		},
+		wait:          wait,
+		now:           time.Now,
+		jitter:        func(d time.Duration) time.Duration { return d + time.Duration(rand.Int64N(int64(d/5)+1)) },
+		outputTimeout: defaultOutputTimeout,
+		pingInterval:  defaultSlackPingInterval,
+		pingTimeout:   defaultSlackPingTimeout,
 	}
 }
+
 func wait(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -91,406 +81,37 @@ func wait(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+func slackSpec(source SourceOptions, tr transport) sourceSpec {
+	return sourceSpec{name: "slack", prepare: func() (preparedSource, error) {
+		return preparedSource{
+			name: "slack",
+			run: func(ctx context.Context, a *admission, receipt func(Envelope, string)) error {
+				return receive(ctx, SlackOptions{Token: source.Token, Timeout: source.Timeout}, tr, a, receipt)
+			},
+		}, nil
+	}}
+}
+
 // Slack captures until cancellation or a fatal source/output failure. One blocked
 // writer goroutine per stream is the maximum; process exit releases blocked OS IO.
 // Neither the provider reader nor acknowledgments wait for these streams.
-func Slack(ctx context.Context, opts SlackOptions) error { return run(ctx, opts, production()) }
-func run(ctx context.Context, opts SlackOptions, tr transport) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	a := newAdmission()
-	diagnostics := make(chan *outputRequest, 64)
-	outputCtx, stopOutput := context.WithCancel(context.Background())
-	defer stopOutput()
-	failures := make(chan error, 1)
-	fail := func(err error) {
-		stopOutput()
-		select {
-		case failures <- err:
-		default:
-		}
-	}
-	receipt := func(e Envelope, outcome string) {
-		queueDiagnostic := func(line string) {
-			select {
-			case diagnostics <- &outputRequest{data: []byte(line)}:
-			default:
-				fail(errors.New("listener diagnostic output busy"))
-			}
-		}
-		line := fmt.Sprintf("tell listen: source=slack outcome=%s\n", outcome)
-		if e.ID != "" {
-			line = fmt.Sprintf("tell listen: source=slack id=%q type=%q outcome=%s\n", e.ID, e.Type, outcome)
-		}
-		queueDiagnostic(line)
-	}
-	actionReceipt := func(e Envelope, route, outcome, reason string) {
-		line := fmt.Sprintf("tell listen: source=slack id=%q type=%q route=%q outcome=%s", e.ID, e.Type, route, outcome)
-		if reason != "" {
-			line += " reason=" + reason
-		}
-		select {
-		case diagnostics <- &outputRequest{data: []byte(line + "\n")}:
-		default:
-			fail(errors.New("listener diagnostic output busy"))
-		}
-	}
-	outputDone := make(chan struct{}, 2)
-	eventsDone := make(chan struct{})
-	if opts.OnEvent == nil {
-		go func() { outputBytes(outputCtx, opts.Out, a.events, tr.outputTimeout, fail); outputDone <- struct{}{} }()
-	} else {
-		deliveryWriter := &queuedWriter{queue: diagnostics, fail: fail, ctx: outputCtx}
-		go func() {
-			handleEvents(a.events, opts.OnEvent, actionReceipt, deliveryWriter, fail)
-			close(eventsDone)
-			outputDone <- struct{}{}
-		}()
-	}
-	go func() { output(outputCtx, opts.Err, diagnostics, tr.outputTimeout, fail); outputDone <- struct{}{} }()
-	sourceDone := make(chan error, 1)
-	go func() { sourceDone <- receive(ctx, opts, tr, a, receipt) }()
-	var result error
-	select {
-	case <-ctx.Done():
-		cancel()
-		<-sourceDone
-	case result = <-failures:
-		cancel()
-		<-sourceDone
-	case result = <-sourceDone:
-		if ctx.Err() != nil {
-			result = nil
-		}
-	}
-	// Stop admission first, then finish bounded writes. This preserves stopped
-	// receipts and prevents successful writes racing the caller after return.
-	cancel()
-	if result != nil {
-		receipt(Envelope{}, "failed reason="+strconv.Quote(result.Error()))
-	}
-	close(a.events)
-	if opts.OnEvent != nil {
-		<-eventsDone
-		if opts.OnStop != nil {
-			opts.OnStop()
-		}
-	}
-	close(diagnostics)
-	<-outputDone
-	<-outputDone
-	select {
-	case err := <-failures:
-		if result == nil {
-			result = err
-		}
-	default:
-	}
-	return result
-}
-func handleEvents(queue <-chan []byte, handler func(Envelope, func(route, outcome, reason string), io.Writer), report func(Envelope, string, string, string), deliveryWriter io.Writer, fail func(error)) {
-	for data := range queue {
-		var event Envelope
-		if json.Unmarshal(data, &event) != nil {
-			fail(errors.New("listener event queue contained invalid data"))
-			return
-		}
-		handler(event, func(route, outcome, reason string) { report(event, route, outcome, reason) }, deliveryWriter)
-	}
+func Slack(ctx context.Context, opts SlackOptions) error {
+	return runSlack(ctx, opts, production())
 }
 
-const (
-	outputPending uint32 = iota
-	outputStarted
-	outputExpired
-)
-
-type outputRequest struct {
-	data  []byte
-	ctx   context.Context
-	ack   chan outputResult
-	state atomic.Uint32
-	once  sync.Once
-}
-
-type outputResult struct {
-	err     error
-	started bool
-}
-
-type outputCompletion struct {
-	request *outputRequest
-	result  outputResult
-}
-
-var errOutputStalled = errors.New("listener output stalled")
-
-type queuedWriteFailure struct {
-	outcome string
-	reason  string
-	cause   error
-}
-
-func (err *queuedWriteFailure) Error() string { return err.cause.Error() }
-func (err *queuedWriteFailure) Unwrap() error { return err.cause }
-
-func (request *outputRequest) respond(result outputResult) {
-	if request.ack != nil {
-		request.once.Do(func() { request.ack <- result })
+func runSlack(ctx context.Context, opts SlackOptions, tr transport) error {
+	captureOpts := CaptureOptions{
+		Out:           opts.Out,
+		Err:           opts.Err,
+		OnEvent:       opts.OnEvent,
+		OnStop:        opts.OnStop,
+		outputTimeout: tr.outputTimeout,
 	}
-}
-
-func (request *outputRequest) skipExpired() bool {
-	if request.state.Load() == outputExpired {
-		return true
-	}
-	if request.ctx == nil || request.ctx.Err() == nil {
-		return false
-	}
-	if request.state.CompareAndSwap(outputPending, outputExpired) {
-		request.respond(outputResult{err: request.ctx.Err()})
-		return true
-	}
-	return request.state.Load() == outputExpired
-}
-
-func (request *outputRequest) started() bool { return request.state.Load() == outputStarted }
-
-func (request *outputRequest) expire(err error) {
-	if request.state.CompareAndSwap(outputPending, outputExpired) {
-		request.respond(outputResult{err: err})
-		return
-	}
-	request.respond(outputResult{err: err, started: request.started()})
-}
-
-type queuedWriter struct {
-	queue chan<- *outputRequest
-	fail  func(error)
-	ctx   context.Context
-}
-
-func (writer *queuedWriter) Write(data []byte) (int, error) {
-	return writer.WriteContext(context.Background(), data)
-}
-
-func (writer *queuedWriter) WriteContext(ctx context.Context, data []byte) (int, error) {
-	request := &outputRequest{data: append([]byte(nil), data...), ctx: ctx, ack: make(chan outputResult, 1)}
-	var writerDone <-chan struct{}
-	if writer.ctx != nil {
-		writerDone = writer.ctx.Done()
-	}
-	select {
-	case writer.queue <- request:
-	case <-ctx.Done():
-		return 0, queuedWriteError(outputResult{err: ctx.Err()})
-	case <-writerDone:
-		return 0, queuedWriteError(outputResult{err: context.Canceled})
-	default:
-		writer.fail(errors.New("listener diagnostic output busy"))
-		return 0, errors.New("listener diagnostic output busy")
-	}
-	select {
-	case result := <-request.ack:
-		return queuedWriteResult(len(data), result)
-	case <-ctx.Done():
-		request.expire(ctx.Err())
-		return queuedWriteResultOnCancellation(len(data), request, ctx.Err())
-	case <-writerDone:
-		request.expire(context.Canceled)
-		return queuedWriteResultOnCancellation(len(data), request, context.Canceled)
-	}
-}
-
-func queuedWriteResultOnCancellation(size int, request *outputRequest, err error) (int, error) {
-	select {
-	case result := <-request.ack:
-		return queuedWriteResult(size, result)
-	default:
-		return 0, queuedWriteError(outputResult{err: err, started: request.started()})
-	}
-}
-
-func queuedWriteResult(size int, result outputResult) (int, error) {
-	if result.err != nil {
-		return 0, queuedWriteError(result)
-	}
-	return size, nil
-}
-
-func queuedWriteError(result outputResult) error {
-	if !errors.Is(result.err, context.Canceled) && !errors.Is(result.err, context.DeadlineExceeded) && !errors.Is(result.err, errOutputStalled) {
-		return result.err
-	}
-	reason := "cancelled"
-	if errors.Is(result.err, context.DeadlineExceeded) {
-		reason = "timeout"
-	} else if errors.Is(result.err, errOutputStalled) {
-		reason = "output_stalled"
-	}
-	outcome := "not_sent"
-	if result.started {
-		outcome = "uncertain"
-	}
-	return &queuedWriteFailure{outcome: outcome, reason: reason, cause: result.err}
-}
-
-func output(ctx context.Context, writer io.Writer, queue <-chan *outputRequest, timeout time.Duration, fail func(error)) {
-	// A dedicated writer bounds the number of blocked Writes, even for arbitrary
-	// io.Writers without deadlines. Never spawn another after a timeout.
-	jobs := make(chan *outputRequest)
-	defer close(jobs)
-	done := make(chan outputCompletion, 1)
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case request, ok := <-jobs:
-				if !ok {
-					return
-				}
-				if request.skipExpired() || !request.state.CompareAndSwap(outputPending, outputStarted) {
-					done <- outputCompletion{request: request, result: outputResult{err: context.Canceled}}
-					continue
-				}
-				if request.ctx != nil && request.ctx.Err() != nil {
-					request.state.CompareAndSwap(outputStarted, outputExpired)
-					request.respond(outputResult{err: request.ctx.Err()})
-					done <- outputCompletion{request: request, result: outputResult{err: request.ctx.Err()}}
-					continue
-				}
-				n, err := writer.Write(request.data)
-				if err == nil && n != len(request.data) {
-					err = io.ErrShortWrite
-				}
-				result := outputResult{err: err, started: true}
-				request.respond(result)
-				select {
-				case done <- outputCompletion{request: request, result: result}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case request, ok := <-queue:
-			if !ok {
-				return
-			}
-			if request.skipExpired() {
-				continue
-			}
-			requestContext := request.ctx
-			var requestDone <-chan struct{}
-			if requestContext != nil {
-				requestDone = requestContext.Done()
-			}
-			select {
-			case jobs <- request:
-			case <-ctx.Done():
-				request.expire(ctx.Err())
-				return
-			case <-requestDone:
-				request.skipExpired()
-				continue
-			}
-			timer := time.NewTimer(timeout)
-		awaitWrite:
-			for {
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					request.expire(ctx.Err())
-					return
-				case <-requestDone:
-					request.expire(requestContext.Err())
-					requestDone = nil
-				case completed := <-done:
-					timer.Stop()
-					if completed.request != request {
-						fail(errors.New("listener output writer lost request order"))
-						return
-					}
-					if completed.result.err != nil {
-						if !completed.result.started && request.skipExpired() {
-							break awaitWrite
-						}
-						fail(errors.New("listener output failed"))
-						return
-					}
-					break awaitWrite
-				case <-timer.C:
-					request.expire(errOutputStalled)
-					fail(errOutputStalled)
-					return
-				}
-			}
-		}
-	}
-}
-
-func outputBytes(ctx context.Context, writer io.Writer, queue <-chan []byte, timeout time.Duration, fail func(error)) {
-	// A dedicated writer bounds the number of blocked Writes, even for arbitrary
-	// io.Writers without deadlines. Never spawn another after a timeout.
-	jobs := make(chan []byte)
-	defer close(jobs)
-	done := make(chan error, 1)
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case data, ok := <-jobs:
-				if !ok {
-					return
-				}
-				n, err := writer.Write(data)
-				if err == nil && n != len(data) {
-					err = io.ErrShortWrite
-				}
-				select {
-				case done <- err:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case data, ok := <-queue:
-			if !ok {
-				return
-			}
-			select {
-			case jobs <- data:
-			case <-ctx.Done():
-				return
-			}
-			timer := time.NewTimer(timeout)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case err := <-done:
-				timer.Stop()
-				if err != nil {
-					fail(errors.New("listener output failed"))
-					return
-				}
-			case <-timer.C:
-				fail(errors.New("listener output stalled"))
-				return
-			}
-		}
-	}
+	return runSources(ctx, captureOpts, []sourceSpec{slackSpec(SourceOptions{
+		Name:    "slack",
+		Token:   opts.Token,
+		Timeout: opts.Timeout,
+	}, tr)})
 }
 
 type setupError struct {
@@ -499,7 +120,9 @@ type setupError struct {
 	after  time.Duration
 }
 
-func (e *setupError) Error() string { return "Slack setup: " + e.reason }
+func (e *setupError) Error() string        { return "Slack setup: " + e.reason }
+func (e *setupError) sourceReason() string { return e.reason }
+
 func open(ctx context.Context, opts SlackOptions, tr transport) (string, *setupError) {
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
@@ -552,6 +175,7 @@ func open(ctx context.Context, opts SlackOptions, tr transport) (string, *setupE
 	}
 	return address, nil
 }
+
 func retryAfter(value string, now time.Time) time.Duration {
 	if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
 		return time.Duration(seconds) * time.Second
@@ -561,6 +185,7 @@ func retryAfter(value string, now time.Time) time.Duration {
 	}
 	return 0
 }
+
 func receive(ctx context.Context, opts SlackOptions, tr transport, a *admission, receipt func(Envelope, string)) error {
 	defer receipt(Envelope{}, "stopped")
 	delay := time.Second
@@ -619,10 +244,39 @@ func receive(ctx context.Context, opts SlackOptions, tr transport, a *admission,
 	}
 	return nil
 }
+
 func connection(ctx context.Context, conn *websocket.Conn, tr transport, a *admission, receipt func(Envelope, string)) error {
 	conn.SetReadLimit(rawLimit)
+	connCtx, cancelConn := context.WithCancel(ctx)
+	var pingWG sync.WaitGroup
+	defer func() {
+		cancelConn()
+		pingWG.Wait()
+	}()
+	if tr.pingInterval > 0 && tr.pingTimeout > 0 {
+		pingWG.Add(1)
+		go func() {
+			defer pingWG.Done()
+			ticker := time.NewTicker(tr.pingInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-connCtx.Done():
+					return
+				case <-ticker.C:
+					pingCtx, cancelPing := context.WithTimeout(connCtx, tr.pingTimeout)
+					err := conn.Ping(pingCtx)
+					cancelPing()
+					if err != nil {
+						cancelConn()
+						return
+					}
+				}
+			}
+		}()
+	}
 	for {
-		kind, raw, err := conn.Read(ctx)
+		kind, raw, err := conn.Read(connCtx)
 		if err != nil {
 			return nil
 		}
@@ -637,7 +291,7 @@ func connection(ctx context.Context, conn *websocket.Conn, tr transport, a *admi
 		}
 		if id := field(message, "envelope_id"); metadata(id, 256) {
 			ack, _ := json.Marshal(map[string]string{"envelope_id": id})
-			ackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			ackCtx, cancel := context.WithTimeout(connCtx, 2*time.Second)
 			err = conn.Write(ackCtx, websocket.MessageText, ack)
 			cancel()
 			if err != nil {
@@ -652,7 +306,7 @@ func connection(ctx context.Context, conn *websocket.Conn, tr transport, a *admi
 			continue
 		case "disconnect":
 			if field(message, "reason") == "link_disabled" {
-				return errors.New("Slack disconnected: link_disabled")
+				return &sourceError{reason: "link_disabled", message: "Slack disconnected: link_disabled"}
 			}
 			return nil
 		case "events_api":

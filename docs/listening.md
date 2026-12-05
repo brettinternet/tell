@@ -145,7 +145,7 @@ watches the file. Delete the capture when finished.
 1. `apps.connections.open` with the app token (Authorization header), then connect to the returned `wss` URL. The token is never sent to the WebSocket or a redirected origin.
 2. Ack every valid `envelope_id` promptly, including ignored, duplicate, and invalid deliveries. An ack means transport receipt, not action success.
 3. Only `events_api` with an `event_callback` becomes an event: `type = payload.event.type`, `id = payload.event_id`, `data = payload` minus `token`. Interactive and slash-command envelopes are acked and ignored.
-4. On loss or refresh, reconnect with a fresh URL: jittered backoff 1–60 s, reset after 60 s healthy, honoring 429 `Retry-After`. Network errors and 5xx retry; auth/setup errors and `link_disabled` are fatal. Only recognized error codes are logged.
+4. On loss, refresh, or missed WebSocket ping keepalive (30 s interval, 10 s timeout), reconnect with a fresh URL: jittered backoff 1–60 s, reset after 60 s healthy, honoring 429 `Retry-After`. Network errors and 5xx retry; auth/setup errors and `link_disabled` are fatal. Only recognized error codes are logged.
 
 Run one listener per Slack app: Slack splits deliveries among connections.
 Sleep or disconnection can lose events. Tests use an internal transport seam

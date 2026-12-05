@@ -96,7 +96,7 @@ func TestSlackProtocol(t *testing.T) {
 	defer server.Close()
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, SlackOptions{Token: "app-secret", Timeout: time.Second, Out: out, Err: diag}, fixtureTransport(server))
+		done <- runSlack(ctx, SlackOptions{Token: "app-secret", Timeout: time.Second, Out: out, Err: diag}, fixtureTransport(server))
 	}()
 	select {
 	case <-delivered:
@@ -188,7 +188,7 @@ func TestNativeStderrOutputUsesBoundedListenerWriter(t *testing.T) {
 	}
 	opts.OnStop = func() { executor.Stop(); executor.Wait() }
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, opts, fixtureTransport(server)) }()
+	go func() { done <- runSlack(ctx, opts, fixtureTransport(server)) }()
 	select {
 	case <-acknowledged:
 	case <-time.After(3 * time.Second):
@@ -387,7 +387,7 @@ func TestStalledNativeStderrActionStopsListener(t *testing.T) {
 	tr := fixtureTransport(server)
 	tr.outputTimeout = 30 * time.Millisecond
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, options, tr) }()
+	go func() { done <- runSlack(ctx, options, tr) }()
 	select {
 	case <-acknowledged:
 	case <-ctx.Done():
@@ -478,7 +478,7 @@ func TestDuplicateEventDoesNotRepeatMatchingActions(t *testing.T) {
 	}
 	opts.OnStop = func() { executor.Stop(); executor.Wait() }
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, opts, fixtureTransport(server)) }()
+	go func() { done <- runSlack(ctx, opts, fixtureTransport(server)) }()
 	select {
 	case <-ready:
 	case <-time.After(3 * time.Second):
@@ -692,7 +692,7 @@ func TestRecoverySequence(t *testing.T) {
 	tr.jitter = func(d time.Duration) time.Duration { return d }
 	tr.wait = func(ctx context.Context, d time.Duration) bool { waits = append(waits, d); return ctx.Err() == nil }
 	out, diag := &capture{}, &capture{}
-	err := run(ctx, SlackOptions{Timeout: time.Second, Out: out, Err: diag}, tr)
+	err := runSlack(ctx, SlackOptions{Timeout: time.Second, Out: out, Err: diag}, tr)
 	if err == nil || !strings.Contains(err.Error(), "link_disabled") || requests.Load() != 3 {
 		t.Fatalf("%v requests=%d", err, requests.Load())
 	}
@@ -748,7 +748,7 @@ func TestOutputAndFrameFailures(t *testing.T) {
 			} else {
 				opts.Err = brokenWriter{}
 			}
-			if err := run(ctx, opts, fixtureTransport(server)); err == nil || !strings.Contains(err.Error(), "output") {
+			if err := runSlack(ctx, opts, fixtureTransport(server)); err == nil || !strings.Contains(err.Error(), "output") {
 				t.Fatalf("%v", err)
 			}
 		})
@@ -817,7 +817,7 @@ func TestStalledOutputAcknowledgments(t *testing.T) {
 	tr.outputTimeout = 500 * time.Millisecond
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, SlackOptions{Timeout: time.Second, Out: blockingWriter{release}, Err: io.Discard}, tr)
+		done <- runSlack(ctx, SlackOptions{Timeout: time.Second, Out: blockingWriter{release}, Err: io.Discard}, tr)
 	}()
 	select {
 	case <-acked:
@@ -831,5 +831,73 @@ func TestStalledOutputAcknowledgments(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("stalled output did not stop")
+	}
+}
+
+// A half-open WebSocket peer that stops answering pings must time out and
+// reconnect through the backoff loop rather than staying wedged forever.
+func TestSlackKeepaliveReconnectsHalfOpenPeer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var opens atomic.Int32
+	reconnected := make(chan struct{})
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/open" {
+			n := opens.Add(1)
+			fmt.Fprintf(w, `{"ok":true,"url":%q}`, "ws"+strings.TrimPrefix(server.URL, "http")+fmt.Sprintf("/socket/%d", n))
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		if opens.Load() == 1 {
+			// Do not call conn.Read: coder/websocket only answers pings while reading,
+			// so this deterministically simulates a half-open/stalled peer.
+			<-ctx.Done()
+			return
+		}
+		if err := conn.Write(ctx, websocket.MessageText, []byte(delivery("EvRecovered"))); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, _, err := conn.Read(ctx); err != nil {
+			t.Error(err)
+			return
+		}
+		close(reconnected)
+		<-ctx.Done()
+	}))
+	defer server.Close()
+
+	tr := fixtureTransport(server)
+	tr.pingInterval = 20 * time.Millisecond
+	tr.pingTimeout = 20 * time.Millisecond
+	out, diag := &capture{}, &capture{}
+	done := make(chan error, 1)
+	go func() {
+		done <- runSlack(ctx, SlackOptions{Token: "app-secret", Timeout: time.Second, Out: out, Err: diag}, tr)
+	}()
+	select {
+	case <-reconnected:
+	case <-ctx.Done():
+		t.Fatalf("did not reconnect after ping timeout; opens=%d diag=%q", opens.Load(), diag.text())
+	}
+	waitFor(t, func() bool { return strings.Contains(out.text(), "EvRecovered") })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if opens.Load() < 2 {
+		t.Fatalf("opens=%d, want >= 2", opens.Load())
+	}
+	if !strings.Contains(diag.text(), "outcome=reconnecting") {
+		t.Fatalf("missing reconnecting receipt: %q", diag.text())
+	}
+	if !strings.Contains(out.text(), "EvRecovered") {
+		t.Fatalf("missing recovered event: %q", out.text())
 	}
 }

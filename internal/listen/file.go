@@ -11,9 +11,9 @@ import (
 	"time"
 )
 
-// errMalformedInput reports that at least one --events line was rejected after
+// ErrMalformedInput reports that at least one --events line was rejected after
 // every valid line had been processed.
-var errMalformedInput = errors.New("input contained malformed envelopes")
+var ErrMalformedInput = errors.New("input contained malformed envelopes")
 
 var envelopeKeys = map[string]bool{"schema_version": true, "source": true, "type": true, "id": true, "received_at": true, "data": true}
 
@@ -27,46 +27,49 @@ type inputLine struct {
 // fileSpec admits exported envelopes as the only source. It opens no connection
 // and binds nothing; reading ends the capture at EOF.
 func fileSpec(r io.Reader, malformed *bool) sourceSpec {
-	return sourceSpec{name: "file", prepare: func() (func(context.Context, *admission, func(Envelope, string)) error, error) {
-		return func(ctx context.Context, a *admission, receipt func(Envelope, string)) error {
-			lines := make(chan inputLine)
-			// A blocked stdin read cannot observe cancellation; the reader is
-			// abandoned on interrupt and the process exits.
-			go readLines(ctx, r, lines)
-			for {
-				var line inputLine
-				select {
-				case <-ctx.Done():
-					return nil
-				case line = <-lines:
-				}
-				if line.err != nil {
-					if line.err == io.EOF {
+	return sourceSpec{name: "file", prepare: func() (preparedSource, error) {
+		return preparedSource{
+			name: "file",
+			run: func(ctx context.Context, a *admission, receipt func(Envelope, string)) error {
+				lines := make(chan inputLine)
+				// A blocked stdin read cannot observe cancellation; the reader is
+				// abandoned on interrupt and the process exits.
+				go readLines(ctx, r, lines)
+				for {
+					var line inputLine
+					select {
+					case <-ctx.Done():
 						return nil
+					case line = <-lines:
 					}
-					return line.err
+					if line.err != nil {
+						if line.err == io.EOF {
+							return nil
+						}
+						return line.err
+					}
+					if line.reason != "" {
+						*malformed = true
+						receipt(Envelope{}, fmt.Sprintf("not_sent/%s line=%d", line.reason, line.number))
+						continue
+					}
+					e, encoded, reason := storedEnvelope(line.data)
+					if reason != "" {
+						*malformed = true
+						receipt(Envelope{}, fmt.Sprintf("not_sent/%s line=%d", reason, line.number))
+						continue
+					}
+					var digest *[32]byte
+					if e.Source == "github" {
+						// Live GitHub admission also suppresses an identical body
+						// under a new delivery ID; data is that body.
+						body, _ := json.Marshal(e.Data)
+						sum := sha256.Sum256(body)
+						digest = &sum
+					}
+					receipt(e, a.admitWait(ctx, e, encoded, digest, time.Now()))
 				}
-				if line.reason != "" {
-					*malformed = true
-					receipt(Envelope{}, fmt.Sprintf("not_sent/%s line=%d", line.reason, line.number))
-					continue
-				}
-				e, encoded, reason := storedEnvelope(line.data)
-				if reason != "" {
-					*malformed = true
-					receipt(Envelope{}, fmt.Sprintf("not_sent/%s line=%d", reason, line.number))
-					continue
-				}
-				var digest *[32]byte
-				if e.Source == "github" {
-					// Live GitHub admission also suppresses an identical body
-					// under a new delivery ID; data is that body.
-					body, _ := json.Marshal(e.Data)
-					sum := sha256.Sum256(body)
-					digest = &sum
-				}
-				receipt(e, a.admitWait(ctx, e, encoded, digest, time.Now()))
-			}
+			},
 		}, nil
 	}}
 }

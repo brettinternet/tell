@@ -180,6 +180,26 @@ func TestListenDryRunEvents(t *testing.T) {
 	if code := Run(context.Background(), []string{"tell", "--config", file, "listen", "--dry-run", "--events", events + ".missing"}, config.BuildOpts{}, &out, &diag); code != 1 {
 		t.Fatalf("unreadable events file exit = %d", code)
 	}
+
+	// Passing a directory to --events fails during read (not open) and must
+	// print a safe diagnostic rather than exiting silently.
+	out.Reset()
+	diag.Reset()
+	if code := Run(context.Background(), []string{"tell", "--config", file, "listen", "--dry-run", "--events", dir}, config.BuildOpts{}, &out, &diag); code != 1 || !strings.Contains(diag.String(), "cannot read --events input:") {
+		t.Fatalf("directory events input: code=%d diag=%q", code, diag.String())
+	}
+
+	// --events - must read from cmd.Reader rather than os.Stdin directly.
+	out.Reset()
+	diag.Reset()
+	root := NewRootCommand(config.BuildOpts{}, &out, &diag)
+	root.Reader = strings.NewReader(created)
+	if err := root.Run(context.Background(), []string{"tell", "--config", file, "listen", "--dry-run", "--events", "-"}); err != nil {
+		t.Fatalf("--events - via cmd.Reader failed: %v (diag=%q)", err, diag.String())
+	}
+	if out.Len() != 0 || !strings.Contains(diag.String(), `route="incident" outcome=dry_run`) {
+		t.Fatalf("--events - output=%q diag=%q", out.String(), diag.String())
+	}
 }
 
 func TestListenDryRunHonorsContextCancellation(t *testing.T) {

@@ -4,8 +4,72 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 )
+
+const defaultOutputTimeout = 5 * time.Second
+
+type SourceOptions struct {
+	Name          string
+	Token         string
+	Secret        string
+	Addr          string
+	RepositoryIDs []int64
+	Timeout       time.Duration
+}
+
+type CaptureOptions struct {
+	Sources []SourceOptions
+	// From replaces sources with exported NDJSON envelopes; it requires OnEvent.
+	From          io.Reader
+	Out, Err      io.Writer
+	OnEvent       func(Envelope, func(route, outcome, reason string), io.Writer)
+	OnStop        func()
+	outputTimeout time.Duration
+}
+
+type preparedSource struct {
+	name    string
+	run     func(context.Context, *admission, func(Envelope, string)) error
+	cleanup func()
+}
+
+type sourceSpec struct {
+	name    string
+	prepare func() (preparedSource, error)
+}
+
+type sourceError struct {
+	reason  string
+	message string
+}
+
+func (e *sourceError) Error() string        { return e.message }
+func (e *sourceError) sourceReason() string { return e.reason }
+
+func failureReason(err error) string {
+	var reasonErr interface{ sourceReason() string }
+	if errors.As(err, &reasonErr) {
+		if reason := reasonErr.sourceReason(); isSafeReason(reason) {
+			return reason
+		}
+	}
+	return "source_failed"
+}
+
+func isSafeReason(reason string) bool {
+	if reason == "" {
+		return false
+	}
+	for i := 0; i < len(reason); i++ {
+		c := reason[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
+}
 
 // Capture starts selected sources with one shared ingress buffer and dispatcher.
 // Preparation (including loopback binds) completes before any provider connects.
@@ -19,7 +83,7 @@ func Capture(ctx context.Context, opts CaptureOptions) error {
 			return err
 		}
 		if malformed {
-			return errMalformedInput
+			return ErrMalformedInput
 		}
 		return nil
 	}
@@ -35,12 +99,7 @@ func Capture(ctx context.Context, opts CaptureOptions) error {
 		seen[source.Name] = true
 		switch source.Name {
 		case "slack":
-			source, tr := source, production()
-			specs = append(specs, sourceSpec{name: "slack", prepare: func() (func(context.Context, *admission, func(Envelope, string)) error, error) {
-				return func(ctx context.Context, a *admission, receipt func(Envelope, string)) error {
-					return receive(ctx, SlackOptions{Token: source.Token, Timeout: source.Timeout}, tr, a, receipt)
-				}, nil
-			}})
+			specs = append(specs, slackSpec(source, production()))
 		case "github":
 			spec, err := githubSpec(source)
 			if err != nil {
@@ -57,6 +116,10 @@ func Capture(ctx context.Context, opts CaptureOptions) error {
 func runSources(ctx context.Context, opts CaptureOptions, specs []sourceSpec) error {
 	sourceCtx, cancelSources := context.WithCancel(ctx)
 	defer cancelSources()
+	outputTimeout := opts.outputTimeout
+	if outputTimeout <= 0 {
+		outputTimeout = defaultOutputTimeout
+	}
 	a := newAdmission()
 	diagnostics := make(chan *outputRequest, 64)
 	outputCtx, stopOutput := context.WithCancel(context.Background())
@@ -107,7 +170,7 @@ func runSources(ctx context.Context, opts CaptureOptions, specs []sourceSpec) er
 	eventsDone := make(chan struct{})
 	if opts.OnEvent == nil {
 		go func() {
-			outputBytes(outputCtx, opts.Out, a.events, 5*time.Second, fail)
+			outputBytes(outputCtx, opts.Out, a.events, outputTimeout, fail)
 			outputDone <- struct{}{}
 		}()
 	} else {
@@ -118,41 +181,45 @@ func runSources(ctx context.Context, opts CaptureOptions, specs []sourceSpec) er
 			outputDone <- struct{}{}
 		}()
 	}
-	go func() { output(outputCtx, opts.Err, diagnostics, 5*time.Second, fail); outputDone <- struct{}{} }()
+	go func() { output(outputCtx, opts.Err, diagnostics, outputTimeout, fail); outputDone <- struct{}{} }()
 
-	prepared := make([]func(context.Context, *admission, func(Envelope, string)) error, 0, len(specs))
-	preparedNames := make([]string, 0, len(specs))
+	prepared := make([]preparedSource, 0, len(specs))
 	var result error
 	var failedSource string
 	for _, spec := range specs {
 		if ctx.Err() != nil {
 			break
 		}
-		run, err := spec.prepare()
+		src, err := spec.prepare()
 		if err != nil {
 			failedSource = spec.name
 			receipts[spec.name](Envelope{}, "failed reason=bind_failed")
 			result = err
 			break
 		}
-		prepared = append(prepared, run)
-		preparedNames = append(preparedNames, spec.name)
+		if src.name == "" {
+			src.name = spec.name
+		}
+		prepared = append(prepared, src)
 	}
-	if result != nil {
+	if result != nil || ctx.Err() != nil {
+		for _, src := range prepared {
+			if src.cleanup != nil {
+				src.cleanup()
+			}
+		}
 		prepared = nil
-		preparedNames = nil
 	}
 	type sourceResult struct {
 		name string
 		err  error
 	}
 	sourceDone := make(chan sourceResult, len(prepared))
-	for i, run := range prepared {
-		receipt := receipts[preparedNames[i]]
-		name := preparedNames[i]
-		go func(run func(context.Context, *admission, func(Envelope, string)) error) {
-			sourceDone <- sourceResult{name: name, err: run(sourceCtx, a, receipt)}
-		}(run)
+	for _, src := range prepared {
+		receipt := receipts[src.name]
+		go func(src preparedSource) {
+			sourceDone <- sourceResult{name: src.name, err: src.run(sourceCtx, a, receipt)}
+		}(src)
 	}
 	completed := 0
 	if result == nil && len(prepared) > 0 {
@@ -179,7 +246,7 @@ func runSources(ctx context.Context, opts CaptureOptions, specs []sourceSpec) er
 		}
 	}
 	if result != nil && failedSource != "" && len(prepared) > 0 {
-		receipts[failedSource](Envelope{}, "failed reason=source_failed")
+		receipts[failedSource](Envelope{}, "failed reason="+failureReason(result))
 	}
 	close(a.events)
 	if opts.OnEvent != nil {

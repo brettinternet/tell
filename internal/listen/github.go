@@ -46,13 +46,17 @@ func githubSpec(source SourceOptions) (sourceSpec, error) {
 		}
 		allowed[id] = true
 	}
-	return sourceSpec{name: "github", prepare: func() (func(context.Context, *admission, func(Envelope, string)) error, error) {
+	return sourceSpec{name: "github", prepare: func() (preparedSource, error) {
 		listener, err := net.Listen("tcp", source.Addr)
 		if err != nil {
-			return nil, errors.New("GitHub loopback HTTP bind failed")
+			return preparedSource{}, errors.New("GitHub loopback HTTP bind failed")
 		}
-		return func(ctx context.Context, a *admission, receipt func(Envelope, string)) error {
-			return serveGitHub(ctx, listener, source.Secret, allowed, a, receipt)
+		return preparedSource{
+			name: "github",
+			run: func(ctx context.Context, a *admission, receipt func(Envelope, string)) error {
+				return serveGitHub(ctx, listener, source.Secret, allowed, a, receipt)
+			},
+			cleanup: func() { _ = listener.Close() },
 		}, nil
 	}}, nil
 }
