@@ -52,7 +52,8 @@ tasks:
       - security
       - check
       - race
-      - smoke
+    cmds:
+      - task: smoke
   changelog:
     desc: Generate changelog from conventional commits
     cmd: mise exec git-cliff -- git-cliff --output CHANGELOG.md
