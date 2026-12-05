@@ -308,3 +308,64 @@ func TestRenderActionRejectsAlertAndAllowsPushover(t *testing.T) {
 		t.Fatalf("pushover route render = %+v reason=%q", rendered.cfg.Notify, reason)
 	}
 }
+
+// Regression: pre-parsed route templates render without reparsing source strings,
+// and admitted raw envelope bytes are reused by run actions without remarshaling.
+func TestPreParsedTemplatesAndAdmittedRawEnvelopeReuse(t *testing.T) {
+	event := Envelope{
+		SchemaVersion: 1, Source: "slack", Type: "event", ID: "Ev-9",
+		Data: map[string]json.RawMessage{"msg": json.RawMessage(`"hello"`)},
+	}
+	// Supply pre-parsed parts with an intentionally invalid raw source string:
+	// rendering must use the pre-parsed parts rather than re-parsing source.
+	route := config.Route{
+		Name: "notify-preparsed",
+		Notify: &config.NotifyAction{
+			Title:        "${unterminated",
+			TitleParts:   []config.TemplatePart{{Text: "id="}, {Path: "id"}},
+			TitleSet:     true,
+			Message:      "${unterminated",
+			MessageParts: []config.TemplatePart{{Text: "msg="}, {Path: "data.msg"}},
+		},
+	}
+	rendered, reason := renderAction(context.Background(), config.Config{Project: "/project"}, route, event)
+	if reason != "" || rendered.notify.Title != "id=Ev-9" || rendered.notify.Body != "msg=hello" {
+		t.Fatalf("pre-parsed render = %+v reason=%q", rendered.notify, reason)
+	}
+
+	// Admitted events pass raw bytes through handleEvents to SubmitWithWriter
+	// without re-marshaling when running a command route.
+	dir := t.TempDir()
+	stdinCopy := filepath.Join(dir, "stdin")
+	script := filepath.Join(dir, "capture")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat > \""+stdinCopy+"\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rawJSON := []byte(`{"schema_version":1,"source":"slack","type":"event","id":"Ev-9","received_at":"","data":{"msg":"hello"}}`)
+	queue := make(chan admittedEvent, 1)
+	queue <- admittedEvent{envelope: event, raw: append(append([]byte(nil), rawJSON...), '\n')}
+	close(queue)
+
+	executor := NewExecutor(config.Config{Project: dir, Timeout: "2s"}, dir)
+	done := make(chan string, 1)
+	runRoute := config.Route{Name: "run-raw", Run: []string{script}}
+	handleEvents(queue, func(e Envelope, report func(string, string, string), w io.Writer) {
+		if !executor.SubmitWithWriter(runRoute, e, report, w) {
+			t.Error("run action was not admitted")
+		}
+	}, func(_ Envelope, _, outcome, reason string) {
+		done <- outcome + "/" + reason
+	}, io.Discard)
+	if outcome := <-done; outcome != "accepted/" {
+		t.Fatalf("run action outcome = %q", outcome)
+	}
+	executor.Stop()
+	executor.Wait()
+	got, err := os.ReadFile(stdinCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, rawJSON) {
+		t.Fatalf("command stdin = %q, want exact admitted bytes %q", got, rawJSON)
+	}
+}

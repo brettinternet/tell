@@ -67,6 +67,9 @@ func scanSecrets(message Message, policy string) (Message, int, string) {
 			secrets = append(secrets, secret)
 		}
 	}
+	if len(secrets) == 0 {
+		return message, 0, ""
+	}
 	count := 0
 	for _, field := range fields {
 		// Locate every occurrence and merge overlapping ranges before replacing.
@@ -83,6 +86,9 @@ func scanSecrets(message Message, policy string) (Message, int, string) {
 				spans = append(spans, span{start, start + len(secret)})
 				offset = start + 1
 			}
+		}
+		if len(spans) == 0 {
+			continue
 		}
 		sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
 		var merged []span

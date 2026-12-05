@@ -327,7 +327,9 @@ type Route struct {
 
 type NotifyAction struct {
 	Message      string
+	MessageParts []TemplatePart
 	Title        string
+	TitleParts   []TemplatePart
 	TitleSet     bool
 	Type         string
 	Via          string
@@ -337,6 +339,7 @@ type NotifyAction struct {
 
 type SendAction struct {
 	Message      string
+	MessageParts []TemplatePart
 	Via          string
 	To           string
 	HerdrSession string
@@ -392,12 +395,16 @@ func validateRouteSyntax(routes []Route) error {
 			if strings.TrimSpace(route.Notify.Message) == "" {
 				return errors.New("listen.routes notify actions require a nonempty message")
 			}
-			if _, err := ParseTemplate(route.Notify.Message); err != nil {
+			messageParts, err := ParseTemplate(route.Notify.Message)
+			if err != nil {
 				return errors.New("listen.routes notify message has invalid template syntax")
 			}
-			if _, err := ParseTemplate(route.Notify.Title); err != nil {
+			route.Notify.MessageParts = messageParts
+			titleParts, err := ParseTemplate(route.Notify.Title)
+			if err != nil {
 				return errors.New("listen.routes notify title has invalid template syntax")
 			}
+			route.Notify.TitleParts = titleParts
 			if route.Notify.Type != "" && route.Notify.Type != "info" && route.Notify.Type != "success" && route.Notify.Type != "warning" && route.Notify.Type != "failure" {
 				return errors.New("listen.routes notify type must be info, success, warning, or failure" + DidYouMean(route.Notify.Type, "info", "success", "warning", "failure"))
 			}
@@ -423,9 +430,11 @@ func validateRouteSyntax(routes []Route) error {
 			if strings.TrimSpace(route.Send.Message) == "" {
 				return errors.New("listen.routes send actions require a nonempty message")
 			}
-			if _, err := ParseTemplate(route.Send.Message); err != nil {
+			messageParts, err := ParseTemplate(route.Send.Message)
+			if err != nil {
 				return errors.New("listen.routes send message has invalid template syntax")
 			}
+			route.Send.MessageParts = messageParts
 			if route.Send.Via != "" && route.Send.Via != "hcom" && route.Send.Via != "herdr" {
 				return errors.New("listen.routes send via must be hcom or herdr" + DidYouMean(route.Send.Via, "hcom", "herdr"))
 			}

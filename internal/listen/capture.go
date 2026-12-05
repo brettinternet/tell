@@ -177,7 +177,7 @@ func runSources(ctx context.Context, opts CaptureOptions, specs []sourceSpec) er
 	} else {
 		deliveryWriter := &queuedWriter{queue: diagnostics, fail: fail, ctx: outputCtx}
 		go func() {
-			handleEvents(a.events, opts.OnEvent, actionReceipt, deliveryWriter, fail)
+			handleEvents(a.events, opts.OnEvent, actionReceipt, deliveryWriter)
 			close(eventsDone)
 			outputDone <- struct{}{}
 		}()

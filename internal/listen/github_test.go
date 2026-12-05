@@ -59,7 +59,7 @@ func TestGitHubSignedWebhookEnvelopePingAndReplaySuppression(t *testing.T) {
 		t.Fatalf("accepted response=%d", first.Code)
 	}
 	var event Envelope
-	if err := json.Unmarshal(<-a.events, &event); err != nil {
+	if err := json.Unmarshal((<-a.events).raw, &event); err != nil {
 		t.Fatal(err)
 	}
 	if event.SchemaVersion != 1 || event.Source != "github" || event.Type != "pull_request" || event.ID != githubTestID || len(event.Data) != 4 {
@@ -528,7 +528,7 @@ func TestAdmissionDigestEvictionAndFullBufferDoNotReserve(t *testing.T) {
 		t.Fatal(result)
 	}
 	for range ingressLimit - 1 {
-		a.events <- []byte("filler")
+		a.events <- admittedEvent{raw: []byte("filler")}
 	}
 	second := Envelope{Source: "github", ID: "123e4567-e89b-12d3-a456-426614174001"}
 	secondDigest := sha256.Sum256([]byte("second"))

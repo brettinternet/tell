@@ -36,7 +36,7 @@ func renderAction(ctx context.Context, cfg config.Config, route config.Route, ev
 		title := filepath.Base(cfg.Project)
 		var reason string
 		if action.TitleSet {
-			title, reason = renderTemplate(ctx, action.Title, event, &used, values)
+			title, reason = renderTemplate(ctx, action.Title, action.TitleParts, event, &used, values)
 		} else if len(title) > nativeTemplateLimit-used {
 			reason = "template_size"
 		} else {
@@ -45,7 +45,7 @@ func renderAction(ctx context.Context, cfg config.Config, route config.Route, ev
 		if reason != "" {
 			return renderedAction{}, reason
 		}
-		message, reason := renderTemplate(ctx, action.Message, event, &used, values)
+		message, reason := renderTemplate(ctx, action.Message, action.MessageParts, event, &used, values)
 		if reason != "" {
 			return renderedAction{}, reason
 		}
@@ -77,7 +77,7 @@ func renderAction(ctx context.Context, cfg config.Config, route config.Route, ev
 		rendered.notify = deliverypkg.Message{Title: title, Body: message, Type: kind}
 	case route.Send != nil:
 		action := route.Send
-		message, reason := renderTemplate(ctx, action.Message, event, &used, values)
+		message, reason := renderTemplate(ctx, action.Message, action.MessageParts, event, &used, values)
 		if reason != "" {
 			return renderedAction{}, reason
 		}
@@ -124,16 +124,19 @@ type templateValueResult struct {
 	ok    bool
 }
 
-func renderTemplate(ctx context.Context, source string, event Envelope, used *int, values map[string]templateValueResult) (string, string) {
+func renderTemplate(ctx context.Context, source string, parts []config.TemplatePart, event Envelope, used *int, values map[string]templateValueResult) (string, string) {
 	if reason := contextReason(ctx); reason != "" {
 		return "", reason
 	}
-	parts, err := config.ParseTemplate(source)
-	if err != nil {
-		return "", "template_value"
-	}
-	if reason := contextReason(ctx); reason != "" {
-		return "", reason
+	if len(parts) == 0 && source != "" {
+		var err error
+		parts, err = config.ParseTemplate(source)
+		if err != nil {
+			return "", "template_value"
+		}
+		if reason := contextReason(ctx); reason != "" {
+			return "", reason
+		}
 	}
 	var rendered strings.Builder
 	for _, part := range parts {

@@ -1,7 +1,6 @@
 package delivery
 
 import (
-	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -24,8 +23,8 @@ func PrepareMessage(message Message, policy string) (Message, int, string) {
 		return Message{}, 0, "invalid_message"
 	}
 	// Scan before truncation so a token crossing the output limit cannot leak.
-	message.Title = normalize(message.Title, math.MaxInt)
-	message.Body = normalize(message.Body, math.MaxInt)
+	message.Title = normalize(message.Title)
+	message.Body = normalize(message.Body)
 	if strings.TrimSpace(message.Body) == "" {
 		return Message{}, 0, "empty_message"
 	}
@@ -38,8 +37,8 @@ func PrepareMessage(message Message, policy string) (Message, int, string) {
 	if message.URL != url {
 		message.URL = ""
 	}
-	message.Title = normalize(message.Title, titleLimit)
-	message.Body = normalize(message.Body, bodyLimit)
+	message.Title = truncateUTF8(message.Title, titleLimit)
+	message.Body = truncateUTF8(message.Body, bodyLimit)
 	return message, count, ""
 }
 
@@ -59,16 +58,32 @@ func PrepareSendMessage(cfg config.Config, body, intent, source, eventID string)
 	if reason != "" {
 		return Message{}, redactions, reason
 	}
-	message.Body = provenance.Body + normalize(message.Body, bodyLimit-len(provenance.Body))
+	message.Body = provenance.Body + truncateUTF8(message.Body, bodyLimit-len(provenance.Body))
 	return message, redactions, ""
 }
 
 func quoteProvenance(value string) string { return strconv.Quote(value) }
 
+// truncateUTF8 bounds valid UTF-8 text to limit bytes on a rune boundary,
+// appending truncationMarker when shortened.
+func truncateUTF8(text string, limit int) string {
+	if len(text) == 0 || len(text) <= limit {
+		return text
+	}
+	end := limit - len(truncationMarker)
+	if end <= 0 {
+		return truncationMarker
+	}
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end] + truncationMarker
+}
+
 // normalize removes ECMA-48 escape/control sequences as well as standalone
-// controls. Incomplete sequences are discarded through EOF. Output storage is
-// bounded; ranging over text also replaces invalid UTF-8 with U+FFFD.
-func normalize(text string, limit int) string {
+// controls. Incomplete sequences are discarded through EOF; ranging over text
+// also replaces invalid UTF-8 with U+FFFD.
+func normalize(text string) string {
 	const (
 		plain = iota
 		escape
@@ -79,7 +94,6 @@ func normalize(text string, limit int) string {
 	)
 	state := plain
 	var out strings.Builder
-	truncated := false
 	for _, r := range text {
 		if state == controlString || state == stringEscape {
 			switch {
@@ -131,21 +145,9 @@ func normalize(text string, limit int) string {
 		if r < 0x20 && r != '\n' && r != '\t' || r >= 0x7f && r <= 0x9f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
 			continue
 		}
-		if truncated || out.Len()+utf8.RuneLen(r) > limit {
-			truncated = true
-			continue
-		}
 		out.WriteRune(r)
 	}
-	result := out.String()
-	if truncated {
-		end := min(len(result), limit-len(truncationMarker))
-		for end > 0 && !utf8.RuneStart(result[end]) {
-			end--
-		}
-		result = result[:end] + truncationMarker
-	}
-	return result
+	return out.String()
 }
 
 // ValidURL accepts an absolute http or https link with a host, no userinfo,

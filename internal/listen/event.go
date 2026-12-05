@@ -28,6 +28,7 @@ type Envelope struct {
 	ID            string                     `json:"id"`
 	ReceivedAt    string                     `json:"received_at"`
 	Data          map[string]json.RawMessage `json:"data"`
+	raw           []byte
 }
 
 func metadata(s string, limit int) bool {
@@ -176,19 +177,24 @@ type reservation struct {
 	hasDigest bool
 	at        time.Time
 }
+type admittedEvent struct {
+	envelope Envelope
+	raw      []byte
+}
+
 type admission struct {
 	mu       sync.Mutex
 	ids      map[identity]*list.Element
 	digests  map[[32]byte]*list.Element
 	order    *list.List
-	events   chan []byte
+	events   chan admittedEvent
 	capacity int
 	ttl      time.Duration
 	closed   bool
 }
 
 func newAdmission() *admission {
-	return &admission{ids: map[identity]*list.Element{}, digests: map[[32]byte]*list.Element{}, order: list.New(), events: make(chan []byte, ingressLimit), capacity: 10000, ttl: 10 * time.Minute}
+	return &admission{ids: map[identity]*list.Element{}, digests: map[[32]byte]*list.Element{}, order: list.New(), events: make(chan admittedEvent, ingressLimit), capacity: 10000, ttl: 10 * time.Minute}
 }
 func (a *admission) admit(e Envelope, data []byte, now time.Time) string {
 	return a.admitWithDigest(e, data, now, nil)
@@ -208,7 +214,7 @@ func (a *admission) admitWithDigest(e Envelope, data []byte, now time.Time, dige
 		return "duplicate"
 	}
 	select {
-	case a.events <- data:
+	case a.events <- admittedEvent{envelope: e, raw: data}:
 	default:
 		return "not_sent/busy"
 	}
@@ -232,7 +238,7 @@ func (a *admission) admitWait(ctx context.Context, e Envelope, data []byte, dige
 		return "duplicate"
 	}
 	select {
-	case a.events <- data:
+	case a.events <- admittedEvent{envelope: e, raw: data}:
 	case <-ctx.Done():
 		return "not_sent/cancelled"
 	}

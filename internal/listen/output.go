@@ -1,8 +1,8 @@
 package listen
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"sync"
@@ -10,12 +10,11 @@ import (
 	"time"
 )
 
-func handleEvents(queue <-chan []byte, handler func(Envelope, func(route, outcome, reason string), io.Writer), report func(Envelope, string, string, string), deliveryWriter io.Writer, fail func(error)) {
-	for data := range queue {
-		var event Envelope
-		if json.Unmarshal(data, &event) != nil {
-			fail(errors.New("listener event queue contained invalid data"))
-			return
+func handleEvents(queue <-chan admittedEvent, handler func(Envelope, func(route, outcome, reason string), io.Writer), report func(Envelope, string, string, string), deliveryWriter io.Writer) {
+	for item := range queue {
+		event := item.envelope
+		if len(item.raw) > 0 {
+			event.raw = bytes.TrimSuffix(item.raw, []byte{'\n'})
 		}
 		handler(event, func(route, outcome, reason string) { report(event, route, outcome, reason) }, deliveryWriter)
 	}
@@ -256,7 +255,7 @@ func output(ctx context.Context, writer io.Writer, queue <-chan *outputRequest, 
 	}
 }
 
-func outputBytes(ctx context.Context, writer io.Writer, queue <-chan []byte, timeout time.Duration, fail func(error)) {
+func outputBytes(ctx context.Context, writer io.Writer, queue <-chan admittedEvent, timeout time.Duration, fail func(error)) {
 	// A dedicated writer bounds the number of blocked Writes, even for arbitrary
 	// io.Writers without deadlines. Never spawn another after a timeout.
 	jobs := make(chan []byte)
@@ -287,12 +286,12 @@ func outputBytes(ctx context.Context, writer io.Writer, queue <-chan []byte, tim
 		select {
 		case <-ctx.Done():
 			return
-		case data, ok := <-queue:
+		case item, ok := <-queue:
 			if !ok {
 				return
 			}
 			select {
-			case jobs <- data:
+			case jobs <- item.raw:
 			case <-ctx.Done():
 				return
 			}

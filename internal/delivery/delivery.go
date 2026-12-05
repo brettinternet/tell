@@ -163,26 +163,28 @@ func Notify(ctx context.Context, cfg config.Config, message Message, stderr io.W
 		result.Attempts = attempts
 		return result
 	}
+	firstStep := steps[0]
+	firstStepLabel := config.NotifyStepLabel(firstStep)
+	if budgetErr() != nil {
+		return stopAtBudget(firstStep, firstStepLabel)
+	}
+	basePrepared, redactions, reason := PrepareMessage(message, cfg.Secrets.Policy)
+	if reason != "" {
+		result := NewResult(firstStep.Via, "config", reason, "notification rejected during message preparation")
+		result.Redactions = redactions
+		attempts = append(attempts, Attempt{Route: firstStep.Via, Label: firstStepLabel, Outcome: result.Outcome, Reason: reason})
+		result.Attempts = attempts
+		return result
+	}
 	for i, step := range steps {
 		label := config.NotifyStepLabel(step)
 		if budgetErr() != nil {
 			return stopAtBudget(step, label)
 		}
 		stepCfg := notifyStepConfig(cfg, step)
-		stepMessage := message
+		prepared := basePrepared
 		if i > 0 && cfg.Notify.FallbackNotice == "title" {
-			stepMessage.Title = "Fallback from " + firstLabel + " (" + firstReason + "): " + stepMessage.Title
-		}
-		prepared, redactions, reason := PrepareMessage(stepMessage, cfg.Secrets.Policy)
-		if reason != "" {
-			result := NewResult(step.Via, "config", reason, "notification rejected during message preparation")
-			result.Redactions = redactions
-			attempts = append(attempts, Attempt{Route: step.Via, Label: label, Outcome: result.Outcome, Reason: reason})
-			result.Attempts = attempts
-			return result
-		}
-		if budgetErr() != nil {
-			return stopAtBudget(step, label)
+			prepared.Title = truncateUTF8("Fallback from "+firstLabel+" ("+firstReason+"): "+prepared.Title, titleLimit)
 		}
 		var wait time.Duration
 		if step.Via == "alert" {

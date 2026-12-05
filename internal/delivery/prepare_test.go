@@ -3,6 +3,7 @@ package delivery
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/brettinternet/tell/internal/config"
 )
@@ -37,5 +38,45 @@ func TestPrepareExternalSendProvenanceAndSecretPolicy(t *testing.T) {
 	cfg.Secrets.Policy = "reject"
 	if _, _, reason := PrepareSendMessage(cfg, "api_key="+secret, "inform", "slack", "Ev-3"); reason != "secret_detected" {
 		t.Fatalf("reject policy reason = %q", reason)
+	}
+}
+
+// Truncation must preserve UTF-8 rune boundaries and exact marker budgeting
+// without re-running the ECMA-48 normalizer.
+func TestTruncateUTF8Boundaries(t *testing.T) {
+	cases := []struct {
+		name  string
+		text  string
+		limit int
+		want  string
+	}{
+		{name: "empty", text: "", limit: 15, want: ""},
+		{name: "exact_ascii", text: "123456789012345", limit: 15, want: "123456789012345"},
+		{name: "exact_multibyte", text: "aéébcdefghij", limit: 15, want: "aéébcdefghij"},
+		{name: "ascii_overflow", text: "1234567890123456", limit: 15, want: "1234" + truncationMarker},
+		{name: "two_byte_exact_cut", text: "abééxxxxxxxxxxxx", limit: 15, want: "abé" + truncationMarker},
+		{name: "two_byte_mid_rune", text: "aééxxxxxxxxxxxx", limit: 15, want: "aé" + truncationMarker},
+		{name: "four_byte_mid_rune", text: "a😀bxxxxxxxxxx", limit: 15, want: "a" + truncationMarker},
+		{name: "marker_only_limit", text: "hello world!", limit: len(truncationMarker), want: truncationMarker},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := truncateUTF8(tc.text, tc.limit)
+			if got != tc.want {
+				t.Fatalf("truncateUTF8(%q, %d) = %q, want %q", tc.text, tc.limit, got, tc.want)
+			}
+			if !utf8.ValidString(got) || len(got) > tc.limit {
+				t.Fatalf("invalid or oversized result: %q (%d bytes, limit %d)", got, len(got), tc.limit)
+			}
+		})
+	}
+
+	title := "\x1b[31m" + strings.Repeat("é", titleLimit) + "\x1b[0m"
+	msg, _, reason := PrepareMessage(Message{Title: title, Body: "ok"}, "redact")
+	if reason != "" {
+		t.Fatalf("PrepareMessage reason = %q", reason)
+	}
+	if !utf8.ValidString(msg.Title) || len(msg.Title) > titleLimit || !strings.HasSuffix(msg.Title, truncationMarker) || strings.ContainsRune(msg.Title, '\x1b') {
+		t.Fatalf("prepared title = %q (%d bytes)", msg.Title, len(msg.Title))
 	}
 }

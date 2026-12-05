@@ -68,12 +68,20 @@ func (e *Executor) Submit(route config.Route, event Envelope, report func(route,
 // SubmitWithWriter additionally supplies the bounded listener writer for native
 // notify actions selected to the intentional stderr delivery route.
 func (e *Executor) SubmitWithWriter(route config.Route, event Envelope, report func(route, outcome, reason string), stderr io.Writer) bool {
-	envelope, err := json.Marshal(event)
-	if err != nil {
-		if report != nil {
-			report(route.Name, "failed", "invalid_event")
+	var envelope []byte
+	if len(route.Run) > 0 {
+		if len(event.raw) > 0 {
+			envelope = event.raw
+		} else {
+			var err error
+			envelope, err = json.Marshal(event)
+			if err != nil {
+				if report != nil {
+					report(route.Name, "failed", "invalid_event")
+				}
+				return true
+			}
 		}
-		return true
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
