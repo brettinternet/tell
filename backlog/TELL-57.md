@@ -1,12 +1,12 @@
 ---
 id: TELL-57
 title: Consolidate listener runner, restore Slack fatal reasons, and add WebSocket keepalive
-status: todo
+status: done
 type: bug
 priority: high
 labels: [listen]
 created: 2026-12-05T17:42:57Z
-updated: 2026-12-05T17:42:57Z
+updated: 2026-12-05T18:05:34Z
 ---
 
 ## Context
@@ -50,8 +50,17 @@ Tests verifying: (1) `Capture` with Slack fatal errors (`invalid_auth`, `missing
 
 ## Acceptance criteria
 
-- [ ] Duplicate runner in internal/listen/slack.go is removed and Slack() runs through runSources; shared bounded output helpers live in internal/listen/output.go
-- [ ] Production Capture/runSources emits Slack's safe fatal reason codes (invalid_auth, missing_scope, token_revoked, link_disabled) instead of generic source_failed; covered by tests
-- [ ] Slack Socket Mode sends periodic WebSocket pings with a bounded timeout and triggers reconnect when a half-open connection stops responding; covered by a deterministic test with short intervals
-- [ ] If any source's prepare() fails, all previously prepared sources release their listeners/resources immediately; covered by a test
-- [ ] tell listen --dry-run --events - reads cmd.Reader and non-malformed --events I/O errors (e.g. a directory) print a safe diagnostic instead of exiting silently; task ci passes
+- [x] Duplicate runner in internal/listen/slack.go is removed and Slack() runs through runSources; shared bounded output helpers live in internal/listen/output.go
+  Evidence: Removed duplicate run() in internal/listen/slack.go; Slack() delegates through runSlack -> runSources via slackSpec; extracted bounded output helpers into internal/listen/output.go. Verified with go test -race ./internal/listen ./internal/cli (commit 8bc3e84).
+- [x] Production Capture/runSources emits Slack's safe fatal reason codes (invalid_auth, missing_scope, token_revoked, link_disabled) instead of generic source_failed; covered by tests
+  Evidence: Added structured sourceReason() on setupError and sourceError (link_disabled) with safe ASCII allowlist fallback to source_failed in runSources; TestRunSourcesEmitsSlackFatalReasons passed under go test -race ./internal/listen.
+- [x] Slack Socket Mode sends periodic WebSocket pings with a bounded timeout and triggers reconnect when a half-open connection stops responding; covered by a deterministic test with short intervals
+  Evidence: Added periodic WebSocket ping keepalive (30s interval, 10s timeout) in internal/listen/slack.go connection() triggering reconnect on ping timeout; TestSlackKeepaliveReconnectsHalfOpenPeer passed deterministically with 20ms intervals under go test -race ./internal/listen.
+- [x] If any source's prepare() fails, all previously prepared sources release their listeners/resources immediately; covered by a test
+  Evidence: Added preparedSource cleanup callback in internal/listen/capture.go and internal/listen/github.go so prepare() failures immediately close previously bound listeners; TestPrepareFailureReleasesPreviouslyBoundListener passed under go test -race ./internal/listen.
+- [x] tell listen --dry-run --events - reads cmd.Reader and non-malformed --events I/O errors (e.g. a directory) print a safe diagnostic instead of exiting silently; task ci passes
+  Evidence: Updated internal/cli/listen.go to read --events - from cmd.Reader (fallback os.Stdin) and only wrap listen.ErrMalformedInput in listenerFailure so I/O errors print a safe diagnostic; TestListenDryRunEvents and task ci passed (commit 8bc3e84).
+
+## Summary
+
+Consolidated listener runner onto runSources, extracted bounded output helpers into internal/listen/output.go, preserved safe Slack fatal reason codes, added WebSocket ping keepalive (30s/10s), added prepared-source cleanup on prepare() failure, and fixed --events cmd.Reader and I/O diagnostics. Verified with go test -race ./internal/listen ./internal/cli and task ci; merged commit 8bc3e84 into main and removed worktree tell-57-listener-runner.

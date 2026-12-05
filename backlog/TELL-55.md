@@ -1,12 +1,12 @@
 ---
 id: TELL-55
 title: Fix Tell.app click env-var dropping and 2-second kill race
-status: todo
+status: done
 type: bug
 priority: high
 labels: [desktop]
 created: 2026-12-05T17:42:57Z
-updated: 2026-12-05T17:42:57Z
+updated: 2026-12-05T18:00:30Z
 ---
 
 ## Context
@@ -42,6 +42,13 @@ Build Tell.app via `task macos:build` on macOS; verify empty env vars (`TELL_URL
 
 ## Acceptance criteria
 
-- [ ] macos/TellNotifier/main.swift splits env entries with omittingEmptySubsequences: false so empty values like TELL_URL= and TELL_ORIGIN_HERDR_WORKSPACE= are set to empty strings and values containing '=' are preserved
-- [ ] The 2-second permission-request fallback DispatchWorkItem is cancelled immediately upon click receipt in didReceive (thread-safe across queues) so click actions running between 2s and 10s are not terminated early
-- [ ] Tell.app builds cleanly (task macos:build on macOS) and verified behavior is recorded; task ci passes
+- [x] macos/TellNotifier/main.swift splits env entries with omittingEmptySubsequences: false so empty values like TELL_URL= and TELL_ORIGIN_HERDR_WORKSPACE= are set to empty strings and values containing '=' are preserved
+  Evidence: 5568801 (merged 8de509c): Helper.run splits env entries with omittingEmptySubsequences: false and !parts[0].isEmpty; verified by TestTellAppClickEnvAndFallback (go test -race -run TestTellAppClickEnvAndFallback ./internal/delivery) under sh -eu with TELL_URL=, TELL_ORIGIN_HERDR_WORKSPACE=, TELL_ORIGIN_APP=, inherited TELL_URL override, and '=' inside values.
+- [x] The 2-second permission-request fallback DispatchWorkItem is cancelled immediately upon click receipt in didReceive (thread-safe across queues) so click actions running between 2s and 10s are not terminated early
+  Evidence: 5568801 (merged 8de509c): Replaced un-cancellable asyncAfter with NSLock-guarded clickReceived + cancellable DispatchWorkItem cancelled immediately in didReceive via markClickReceived(); verified by TestTellAppClickEnvAndFallback with off-main-queue click receipt and a 2.3s action completing while RunLoop.main runs.
+- [x] Tell.app builds cleanly (task macos:build on macOS) and verified behavior is recorded; task ci passes
+  Evidence: task macos:build built universal Tell.app cleanly (arm64+x86_64) and Tell status/invalid-arg verified; task ci (gitleaks, govulncheck, gofmt, go vet, staticcheck, git-cliff, go test, go test -race, smoke) passed.
+
+## Summary
+
+Fixed Tell.app click env parsing and 2s auth fallback kill race in macos/TellNotifier/main.swift, added darwin test internal/delivery/tell_app_darwin_test.go (commit 5568801, merged to main as 8de509c). Verified with task macos:build, go test -v -race -run TestTellAppClickEnvAndFallback ./internal/delivery, and task ci.

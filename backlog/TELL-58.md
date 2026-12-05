@@ -1,12 +1,12 @@
 ---
 id: TELL-58
 title: Harden shared config allowlist, .git pointer loading, and outbound provider child environments
-status: todo
+status: done
 type: enhancement
 priority: high
 labels: [config, security]
 created: 2026-12-05T17:42:57Z
-updated: 2026-12-05T17:42:57Z
+updated: 2026-12-05T18:10:10Z
 ---
 
 ## Context
@@ -54,7 +54,15 @@ Unit tests verifying: (1) shared `tell.yaml` rejects every key outside `{timeout
 
 ## Acceptance criteria
 
-- [ ] Shared tell.yaml validation uses an explicit fail-closed allowlist ({timeout, apprise.tag, apprise.format}) instead of a denylist; tell.shared.schema.json forbids notify.desktop; a schema/runtime parity test fails if any new schema key drifts
-- [ ] gitCommonDir uses Lstat to refuse .git symlinks and validates .git file gitdir/commondir targets as real Git directories (blocking extracted untrusted gitdir: ./evil trees while preserving real repos and git worktrees); covered by tests
-- [ ] Third-party provider subprocesses invoked by internal/delivery strip configured outbound secret env vars (pushover token/user, shoutrrr urls_env, step urls_env) in addition to inbound listen secrets, without breaking apprise step urls_env; documented in docs/configuration.md and covered by tests
-- [ ] task ci (including JSON schema validation and tests) passes
+- [x] Shared tell.yaml validation uses an explicit fail-closed allowlist ({timeout, apprise.tag, apprise.format}) instead of a denylist; tell.shared.schema.json forbids notify.desktop; a schema/runtime parity test fails if any new schema key drifts
+  Evidence: Replaced shared denylist with fail-closed allowlist {timeout, apprise.tag, apprise.format} in internal/config/config.go, added "desktop": false in tell.shared.schema.json, and added TestSharedConfigSchemaRuntimeParity in internal/config/config_test.go (PASS).
+- [x] gitCommonDir uses Lstat to refuse .git symlinks and validates .git file gitdir/commondir targets as real Git directories (blocking extracted untrusted gitdir: ./evil trees while preserving real repos and git worktrees); covered by tests
+  Evidence: Hardened gitCommonDir with os.Lstat, symlink refusal, in-tree pointer rejection, and HEAD/objects/refs validation in internal/config/config.go; verified with TestGitCommonDirHardening and TestRepositoryPersonalConfig (PASS).
+- [x] Third-party provider subprocesses invoked by internal/delivery strip configured outbound secret env vars (pushover token/user, shoutrrr urls_env, step urls_env) in addition to inbound listen secrets, without breaking apprise step urls_env; documented in docs/configuration.md and covered by tests
+  Evidence: Added Config.ProviderEnv in internal/config/listen.go and wired internal/delivery/environment.go, delivery.go, and doctor.go to strip inbound+outbound secret env vars while preserving APPRISE_URLS for apprise steps using urls_env and retaining ChildEnv for listen.routes[].run; documented in docs/configuration.md and docs/design.md; verified with TestProviderEnvStripsOutboundAndInboundSecrets and TestProviderSubprocessesStripOutboundSecrets (PASS).
+- [x] task ci (including JSON schema validation and tests) passes
+  Evidence: Commit 97f7863 merged to main; task ci (gitleaks, govulncheck, gofmt, go vet, staticcheck, git-cliff, go test, go test -race, smoke) and post-merge go test ./internal/config ./internal/delivery PASS.
+
+## Summary
+
+Commit 97f7863 merged to main (worktree tell-58 removed). Hardened shared tell.yaml to a fail-closed allowlist with JSON schema parity test, hardened gitCommonDir against symlinks and untrusted gitdir/commondir pointers, and added Config.ProviderEnv outbound+inbound credential stripping for delivery provider subprocesses while preserving apprise urls_env and listen.routes[].run behavior. Verified with task ci and post-merge tests.

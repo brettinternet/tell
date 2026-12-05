@@ -1,12 +1,12 @@
 ---
 id: TELL-54
 title: Eliminate arbitrary command execution in Linux D-Bus click helper
-status: todo
+status: done
 type: bug
 priority: high
 labels: [desktop, security]
 created: 2026-12-05T17:42:57Z
-updated: 2026-12-05T17:42:57Z
+updated: 2026-12-05T18:08:35Z
 ---
 
 ## Context
@@ -47,7 +47,15 @@ Unit tests in `internal/delivery` verifying crafted D-Bus `ActivateAction` paylo
 
 ## Acceptance criteria
 
-- [ ] ActivateAction("click", ...) rejects raw {argv, env, dir} payloads and never executes caller-supplied executables or arbitrary environment variables (such as LD_PRELOAD); covered by unit tests
-- [ ] Typed click intents work for http/https URL (via resolved xdg-open), Herdr workspace/tab focus (validated IDs via resolved herdr), and personal-config notify.desktop.on_click (with TELL_ORIGIN_*, TELL_URL, and activation-token); invalid URLs or unconfigured on_click run nothing
-- [ ] linuxHelperInstalled() respects XDG_DATA_HOME (falling back to ~/.local/share), matching task linux:install; covered by tests
-- [ ] docs/design.md accurately describes the Linux click helper trust model; task ci passes
+- [x] ActivateAction("click", ...) rejects raw {argv, env, dir} payloads and never executes caller-supplied executables or arbitrary environment variables (such as LD_PRELOAD); covered by unit tests
+  Evidence: TestLinuxClickActivateActionRejectsUntrustedPayloads in internal/delivery/gtk_test.go passed (go test -race ./internal/delivery): raw {argv, env, dir} arrays/objects, unknown fields (LD_PRELOAD), trailing JSON, oversized payloads, non-http URLs, invalid Herdr IDs, and attacker-planted cwd configs are rejected without execution.
+- [x] Typed click intents work for http/https URL (via resolved xdg-open), Herdr workspace/tab focus (validated IDs via resolved herdr), and personal-config notify.desktop.on_click (with TELL_ORIGIN_*, TELL_URL, and activation-token); invalid URLs or unconfigured on_click run nothing
+  Evidence: TestLinuxClickTypedIntentsExecution in internal/delivery/gtk_test.go passed (go test -race ./internal/delivery): typed url (resolved xdg-open), herdr (validated IDs via resolved herdr with HERDR_SOCKET_PATH only for herdr), and personal-config notify.desktop.on_click (with TELL_ORIGIN_*, TELL_URL, XDG_ACTIVATION_TOKEN/DESKTOP_STARTUP_ID, HERDR_* and inbound credentials stripped) execute as expected; invalid URLs and unconfigured on_click run nothing.
+- [x] linuxHelperInstalled() respects XDG_DATA_HOME (falling back to ~/.local/share), matching task linux:install; covered by tests
+  Evidence: TestLinuxHelperInstalledXDGDataHome in internal/delivery/gtk_test.go passed (go test -race ./internal/delivery): linuxHelperInstalled() honors absolute XDG_DATA_HOME, rejects relative XDG_DATA_HOME, and falls back to ~/.local/share, matching .taskfiles/linux.yaml.
+- [x] docs/design.md accurately describes the Linux click helper trust model; task ci passes
+  Evidence: Updated docs/design.md with the Linux click helper trust model (typed intents, user personal config lookup, credential/HERDR_* stripping, XDG_DATA_HOME); task ci exited 0 (gitleaks, govulncheck, gofmt, go vet, staticcheck, git-cliff, go test, go test -race, smoke); merged commit 3d6da17 to main.
+
+## Summary
+
+Replaced raw {argv, env, dir} D-Bus click payloads in internal/delivery/gtk.go with closed, typed click intents (url, herdr, on_click) decoded with DisallowUnknownFields, strict URL/Herdr-ID/path validation, personal-only user config loading for on_click, and consistent HERDR_* + inbound credential stripping. Updated linuxHelperInstalled() and .taskfiles/linux.yaml to honor XDG_DATA_HOME, documented the trust model in docs/design.md, and added unit tests in internal/delivery/gtk_test.go. Merged commit 3d6da17 to main; task ci passed.

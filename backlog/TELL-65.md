@@ -1,13 +1,13 @@
 ---
 id: TELL-65
 title: Polish doctor probes, Shoutrrr partial failures, Linux alert cleanup, config layout, and stale docs
-status: todo
+status: done
 type: enhancement
 priority: low
 labels: [delivery, config, listen, docs]
 blocked_by: [TELL-57, TELL-58, TELL-59]
 created: 2026-12-05T17:43:46Z
-updated: 2026-12-05T17:43:46Z
+updated: 2026-12-05T18:28:45Z
 ---
 
 ## Context
@@ -58,7 +58,11 @@ Unit tests covering: (1) `tell doctor --via desktop` does not invoke `imessage` 
 
 ## Acceptance criteria
 
-- [ ] tell doctor --via <other> does not trigger checkIMessage (avoiding launching Messages.app), default doctor checks configured notify.levels routes without duplicates, and independent probes run concurrently with deterministic result order; covered by tests
-- [ ] notifyShoutrrr returns failed/partial when some URLs succeed and others fail (keeping failed/provider_failure when all fail and uncertain on timeout/cancel), and docs/design.md matches; covered by tests
-- [ ] notifyAlertLinux invokes CloseNotification with a bounded detached context when ctx is cancelled after an ID is printed; covered by a test
-- [ ] internal/config/config.go is split into cohesive files (e.g. notify.go, routes.go, project.go) with no API/behavior regressions, stale lines in docs/design.md and docs/listening.md are fixed, and task ci passes
+- [x] tell doctor --via <other> does not trigger checkIMessage (avoiding launching Messages.app), default doctor checks configured notify.levels routes without duplicates, and independent probes run concurrently with deterministic result order; covered by tests
+  Evidence: go test -race -v -run TestDoctor ./internal/delivery/... ./internal/cli/... passed: TestDoctorSkipsIMessageOnExplicitViaOverride, TestDoctorChecksNotifyLevelsWithoutDuplicates, TestDoctorRunsProbesConcurrentlyWithDeterministicOrder
+- [x] notifyShoutrrr returns failed/partial when some URLs succeed and others fail (keeping failed/provider_failure when all fail and uncertain on timeout/cancel), and docs/design.md matches; covered by tests
+  Evidence: go test -race -v -run TestShoutrrrMultiURLPartialFailure ./internal/cli/... passed (partial_failure -> failed/partial, all_fail -> failed/provider_failure, timeout -> uncertain/timeout); docs/design.md Shoutrrr table updated
+- [x] notifyAlertLinux invokes CloseNotification with a bounded detached context when ctx is cancelled after an ID is printed; covered by a test
+  Evidence: go test -race -v -run TestNotifyAlertLinuxClosesNotificationOnCancel ./internal/delivery/... passed: gdbus CloseNotification invoked with detached bounded context after ctx cancellation
+- [x] internal/config/config.go is split into cohesive files (e.g. notify.go, routes.go, project.go) with no API/behavior regressions, stale lines in docs/design.md and docs/listening.md are fixed, and task ci passes
+  Evidence: Split internal/config/config.go into config.go, notify.go, routes.go, project.go; fixed stale lines in docs/design.md and docs/listening.md; task ci and go test -race ./... passed on commit 6bdd4af

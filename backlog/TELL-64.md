@@ -1,13 +1,13 @@
 ---
 id: TELL-64
 title: Eliminate redundant secret scanning, normalization, and JSON serialization in hot paths
-status: todo
+status: done
 type: enhancement
 priority: medium
 labels: [delivery, listen]
 blocked_by: [TELL-57]
 created: 2026-12-05T17:43:46Z
-updated: 2026-12-05T17:43:46Z
+updated: 2026-12-05T18:19:08Z
 ---
 
 ## Context
@@ -50,7 +50,15 @@ Verify all existing tests for truncation, secret redaction, cascade fallback not
 
 ## Acceptance criteria
 
-- [ ] scanSecrets returns early with zero replacement allocations when len(secrets) == 0
-- [ ] PrepareMessage and PrepareSendMessage use a direct UTF-8 rune-boundary truncation helper after secret scanning instead of running the ECMA-48 state machine twice, preserving exact truncationMarker behavior on multi-byte boundaries; covered by tests
-- [ ] Cascade Notify runs PrepareMessage once before the step loop and applies fallback_notice title prefixing + titleLimit truncation without re-running secret scanning per step; existing cascade/redaction tests pass
-- [ ] Listener action dispatch avoids per-route Envelope re-marshaling and re-parsing static route templates per event; task ci (including race detector) passes
+- [x] scanSecrets returns early with zero replacement allocations when len(secrets) == 0
+  Evidence: internal/delivery/secrets.go: scanSecrets returns early (message, 0, "") when len(secrets) == 0 and skips fields with zero spans; verified with go test -race ./internal/delivery and task ci.
+- [x] PrepareMessage and PrepareSendMessage use a direct UTF-8 rune-boundary truncation helper after secret scanning instead of running the ECMA-48 state machine twice, preserving exact truncationMarker behavior on multi-byte boundaries; covered by tests
+  Evidence: internal/delivery/prepare.go & prepare_test.go: added truncateUTF8 helper used by PrepareMessage and PrepareSendMessage after secret scanning; TestTruncateUTF8Boundaries passed under go test -race ./internal/delivery.
+- [x] Cascade Notify runs PrepareMessage once before the step loop and applies fallback_notice title prefixing + titleLimit truncation without re-running secret scanning per step; existing cascade/redaction tests pass
+  Evidence: internal/delivery/delivery.go & notify_cascade_test.go: hoisted PrepareMessage once before the cascade step loop and applied fallback_notice title prefixing + truncateUTF8(titleLimit); TestNotifyCascadeFallbackNoticeTitleAndRedaction and existing cascade tests passed under go test -race ./internal/delivery.
+- [x] Listener action dispatch avoids per-route Envelope re-marshaling and re-parsing static route templates per event; task ci (including race detector) passes
+  Evidence: internal/config/config.go, internal/listen/{event,output,capture,executor,actions}.go & actions_test.go: pre-parsed route templates during config validation, carried admitted Envelope+raw bytes through admission/handleEvents, and reused event.raw in SubmitWithWriter only for Run routes; TestPreParsedTemplatesAndAdmittedRawEnvelopeReuse and task ci (including go test -race ./... and smoke) passed on commit 88efa42.
+
+## Summary
+
+Eliminated redundant secret-replacement allocations, double ECMA-48 normalization passes, per-step cascade PrepareMessage calls, and per-route Envelope re-marshaling / per-event template parsing. Merged to main at 88efa42; verified with go test -race ./internal/delivery ./internal/listen ./internal/config and task ci.

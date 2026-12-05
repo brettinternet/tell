@@ -6,7 +6,7 @@ type: feature
 priority: high
 labels: [desktop]
 created: 2026-11-17T20:40:05Z
-updated: 2026-11-17T20:47:29Z
+updated: 2026-11-30T22:52:09Z
 ---
 
 ## Context
@@ -50,6 +50,11 @@ Cut a test release through the workflow. Download the macOS archive with a brows
 ## Acceptance criteria
 
 - [ ] macOS release archives contain a universal Tell.app beside bin/tell, both Developer ID signed with hardened runtime and notarized (app stapled); built on a macOS release job using the protected release environment; packaging fails closed on unsigned or un-notarized output; Linux archives unchanged
-- [ ] tell uses ~/Applications/Tell.app first, then Tell.app beside the resolved tell executable (mise and Homebrew symlinks followed); covered by a test
+- [x] tell uses ~/Applications/Tell.app first, then Tell.app beside the resolved tell executable (mise and Homebrew symlinks followed); covered by a test
+  Evidence: f107d77: findDesktopHelper prefers ~/Applications/Tell.app then Tell.app beside bin/ of EvalSymlinks(os.Executable()); TestFindDesktopHelper (go test ./internal/delivery) passes; manual: symlink -> extracted archive bin/tell with empty HOME reported provider: tell-app.
 - [ ] A browser-downloaded (quarantined) macOS archive passes spctl as Notarized Developer ID and runs bin/tell without a prompt; on a Mac without ~/Applications/Tell.app a mise-installed release reports tell-app in tell doctor --via desktop and a --url click after tell exits opens the browser, still after upgrading; recorded
 - [ ] README.md and docs/design.md describe Tell.app installation; docs/development.md documents the release secrets and signing flow; task macos:install still works ad-hoc without credentials; task ci passes
+
+## Notes
+
+Progress 2026-11-30T22:52:09Z: f107d77 implements packaging/signing/notarization (scripts/package.sh, check-package.sh, signing.sh), release.yaml (macOS release job, release env, workflow_dispatch signing-check, mise-install doctor check), universal macos:build, helper lookup, docs. 8e3e4ca fixes GO-2026-6278 so task ci passes (exit 0). Local: unsigned VERSION=v0.99.0 task cli:package passes; Developer ID signing + authority/runtime checks verified on scratch copy; spctl rejects unnotarized as expected; task macos:install still ad-hoc universal. Direct exec of the bundle registers it with Launch Services (verified), and post requests permission. Tap: homebrew-tap Formula/tell.rb install block edited locally (bin/tell + prefix Tell.app when present), uncommitted. Remaining: release env + 5 secrets (human), push, dispatch signing-check, cut release, quarantine/mise/upgrade verification (criterion 3), tap commit/push.

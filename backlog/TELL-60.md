@@ -1,12 +1,12 @@
 ---
 id: TELL-60
 title: Document built-in provider SDK policy and route-addition criteria
-status: todo
+status: done
 type: docs
 priority: medium
 labels: [docs, notify]
 created: 2026-12-05T17:42:57Z
-updated: 2026-12-05T17:42:57Z
+updated: 2026-12-05T18:00:19Z
 ---
 
 ## Context
@@ -41,6 +41,13 @@ Review diff to ensure `docs/design.md` and `docs/development.md` are consistent 
 
 ## Acceptance criteria
 
-- [ ] docs/design.md records the explicit route-addition bar and freeze on new in-process third-party provider SDKs while preserving existing routes
-- [ ] docs/development.md accurately reflects current subprocess vs in-process routes (pushover, shoutrrr) and points to the policy
-- [ ] task ci passes
+- [x] docs/design.md records the explicit route-addition bar and freeze on new in-process third-party provider SDKs while preserving existing routes
+  Evidence: Added ## Route policy in docs/design.md (commit 0e22ff5) keeping existing routes for compatibility, freezing new in-process third-party provider SDKs, and stating the built-in route-addition bar.
+- [x] docs/development.md accurately reflects current subprocess vs in-process routes (pushover, shoutrrr) and points to the policy
+  Evidence: Updated docs/development.md Layout section (commit 0e22ff5) to distinguish subprocess adapters from in-process pushover and shoutrrr routes (plus GNOME D-Bus) and link to design.md#route-policy.
+- [x] task ci passes
+  Evidence: mise exec -- task ci exited 0 in worktree /Users/brett/dev/me/tell/.worktrees/tell-60; mise exec -- task check:staged passed before commit 0e22ff5.
+
+## Summary
+
+Documented built-in provider SDK freeze and route-addition criteria in docs/design.md (## Route policy) and reconciled docs/development.md to accurately describe subprocess adapters vs in-process pushover and shoutrrr routes. Verified with task ci and task check:staged; committed and fast-forward merged to main as 0e22ff5; cleaned up worktree and branch tell-60.

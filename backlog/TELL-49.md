@@ -1,12 +1,12 @@
 ---
 id: TELL-49
 title: Suggest corrections for mistyped config keys, values, and flags
-status: todo
+status: done
 type: feature
 priority: medium
 labels: [cli, config]
 created: 2026-11-17T19:51:46Z
-updated: 2026-11-17T19:51:46Z
+updated: 2026-11-17T20:00:02Z
 ---
 
 ## Context
@@ -45,6 +45,13 @@ Built-binary checks of the three errors above; `task ci`.
 
 ## Acceptance criteria
 
-- [ ] notify.vai suggests notify.via, notify.via dekstop suggests desktop, and tell notify --vai suggests --via, with exit codes unchanged (1 config, 2 usage); covered by tests
-- [ ] Distant typos and free-form values get no suggestion, and suggestions never echo the typed value; covered by tests
-- [ ] task ci passes
+- [x] notify.vai suggests notify.via, notify.via dekstop suggests desktop, and tell notify --vai suggests --via, with exit codes unchanged (1 config, 2 usage); covered by tests
+  Evidence: Built binary: notify.vai -> 'did you mean "notify.via"?', notify.via dekstop -> 'did you mean "desktop"?' (exit 1); notify --vai -> 'did you mean "--via"?' (exit 2). Tests: TestTypoSuggestions (internal/config), TestActionableErrors (internal/cli).
+- [x] Distant typos and free-form values get no suggestion, and suggestions never echo the typed value; covered by tests
+  Evidence: TestTypoSuggestions: distant key/value and free-form imessage.to get no suggestion; values never appear in errors. TestActionableErrors: --qqqqq no suggestion; --type <message> stays [message omitted]. Closest only returns schema candidates; single-rune candidates excluded.
+- [x] task ci passes
+  Evidence: task ci exit 0 on 831041f (rebased on c3b44a8): vet, staticcheck, govulncheck, tests, race, smoke, integration.
+
+## Summary
+
+Added config.Closest/DidYouMean (OSA edit distance, unique match, <=1 edit per 3 runes, max 2). Unknown YAML keys (via a single fields schema table), route/action/step option keys, enum values (notify.via, send.via, secrets.policy, fallback_notice, apprise.format, pushover priority/options, listen route notify type/via and send via/intent), CLI --type/--intent, and unknown flags now append did-you-mean. Exit codes unchanged. Commit 831041f fast-forwarded to main. Review: one pass; fixed single-rune false suggestions.

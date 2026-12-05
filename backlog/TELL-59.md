@@ -1,12 +1,12 @@
 ---
 id: TELL-59
 title: Fix route and option drift bugs across config, CLI, MCP, and listen
-status: todo
+status: done
 type: bug
 priority: high
 labels: [config, cli, mcp, listen]
 created: 2026-12-05T17:42:57Z
-updated: 2026-12-05T17:42:57Z
+updated: 2026-12-05T18:04:23Z
 ---
 
 ## Context
@@ -55,9 +55,19 @@ Focused regression tests for all six bugs: (1) JSON marshal/unmarshal round-trip
 
 ## Acceptance criteria
 
-- [ ] NotifyStep JSON marshal/unmarshal preserves imessage.to and every other step option across all routes; covered by a round-trip test
-- [ ] Overriding notify.via with a single route preserves notify.fallback_on and notify.fallback_notice whenever notify.levels still contains a cascade; covered by a config test
-- [ ] boolRequested/jsonRequested stops at tell run's command argument so child flags like --json and --no-color never trigger Tell output modes (tell --timeout 0s run echo --json stays plain text); covered by a CLI test
-- [ ] notify (and run if affected) updates route after selectLevel so post-level validation errors report the level's route; covered by a CLI test
-- [ ] MCP notify schema and runtime agree: pushover is allowed in notifySchema/runtime and via: alert is rejected at runtime with a usage error; covered by MCP tests
-- [ ] listen.routes[].notify supports via: pushover (validated with pushover env vars and in tell.schema.json) and cannot inherit blocking alert steps; covered by config/listen tests; task ci passes
+- [x] NotifyStep JSON marshal/unmarshal preserves imessage.to and every other step option across all routes; covered by a round-trip test
+  Evidence: TestNotifyStepJSONRoundTripPreservesAllOptions passed (go test -race ./internal/config); MarshalJSON/UnmarshalJSON now preserve imessage.to and all other step options.
+- [x] Overriding notify.via with a single route preserves notify.fallback_on and notify.fallback_notice whenever notify.levels still contains a cascade; covered by a config test
+  Evidence: TestSingleRouteViaOverridePreservesFallbackWhenLevelsCascade passed (go test -race ./internal/config); notify.via single-route override preserves fallback_on/fallback_notice when notify.levels still cascades.
+- [x] boolRequested/jsonRequested stops at tell run's command argument so child flags like --json and --no-color never trigger Tell output modes (tell --timeout 0s run echo --json stays plain text); covered by a CLI test
+  Evidence: TestRunChildFlagsDoNotTriggerTellOutputModes passed (go test -race ./internal/cli); boolRequested stops at StopOnNthArg positional arguments so tell --timeout 0s run echo --json and --no-color stay plain text.
+- [x] notify (and run if affected) updates route after selectLevel so post-level validation errors report the level's route; covered by a CLI test
+  Evidence: TestNotifyPostLevelValidationReportsLevelRoute passed (go test -race ./internal/cli); notify.go refreshes route after selectLevel (run.go already passes post-selectLevel cfg directly).
+- [x] MCP notify schema and runtime agree: pushover is allowed in notifySchema/runtime and via: alert is rejected at runtime with a usage error; covered by MCP tests
+  Evidence: TestMCPToolsAndRoutingBoundary passed (go test -race ./internal/mcp); notifySchema includes pushover and excludes alert, and runtime accepts pushover while rejecting via: alert with usage/invalid_override.
+- [x] listen.routes[].notify supports via: pushover (validated with pushover env vars and in tell.schema.json) and cannot inherit blocking alert steps; covered by config/listen tests; task ci passes
+  Evidence: TestListenNotifyPushoverAndAlertRejection and TestRenderActionRejectsAlertAndAllowsPushover passed (go test -race ./internal/config ./internal/listen), tell.schema.json and docs/listening.md updated, and task ci passed on commit b7288a0.
+
+## Summary
+
+Fixed all six route and option drift bugs across config, CLI, MCP, and listen in commit b7288a0 (merged fast-forward into main, worktree removed). Verified with focused -race regression tests and full task ci.

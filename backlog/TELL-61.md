@@ -1,12 +1,12 @@
 ---
 id: TELL-61
 title: Reduce binary footprint and transitive CVE surface from Betterleaks and Shoutrrr
-status: todo
+status: done
 type: chore
 priority: low
 labels: [delivery, security]
 created: 2026-12-05T17:42:58Z
-updated: 2026-12-05T17:42:58Z
+updated: 2026-12-05T18:23:42Z
 ---
 
 ## Context
@@ -46,7 +46,19 @@ Confirm `go list -m all` no longer contains `github.com/mholt/archives`, `github
 
 ## Acceptance criteria
 
-- [ ] internal/delivery/secrets.go no longer depends on betterleaks/detect or betterleaks/sources; go list -m all drops github.com/mholt/archives, github.com/google/go-github, tiktoken-go, and expr-lang/expr
-- [ ] Secret redaction and rejection behavior (offline rules, inline allow comments ignored, cross-field redaction, overlapping spans, URL dropping, fail-closed errors) passes all existing and added secret tests
-- [ ] Before/after binary size, module count, and Shoutrrr transitive-dependency audit findings are recorded in the item notes
-- [ ] task ci (including govulncheck and race tests) passes
+- [x] internal/delivery/secrets.go no longer depends on betterleaks/detect or betterleaks/sources; go list -m all drops github.com/mholt/archives, github.com/google/go-github, tiktoken-go, and expr-lang/expr
+  Evidence: Replaced betterleaks/detect with pure-Go scanner + embedded internal/delivery/gitleaks.toml (v1.10.1); go list -m all confirmed none of betterleaks, mholt/archives, google/go-github, tiktoken-go, or expr-lang/expr remain (151 -> 49 modules).
+- [x] Secret redaction and rejection behavior (offline rules, inline allow comments ignored, cross-field redaction, overlapping spans, URL dropping, fail-closed errors) passes all existing and added secret tests
+  Evidence: go test -race ./internal/delivery ./internal/cli ./internal/mcp ./internal/listen passed, including new internal/delivery/secrets_test.go covering embedded rule compilation, keyword prefiltering, entropy/allowlist filters, multi-part component proximity, inline allow-comment resistance, cross-field redaction, overlapping spans, URL drop, reject policy, and fail-closed errors.
+- [x] Before/after binary size, module count, and Shoutrrr transitive-dependency audit findings are recorded in the item notes
+  Evidence: Recorded before/after binary size (36.10 MB -> 25.03 MB), module count (151 -> 49), benchmarks (694 ns/op clean, 12.1 us/op with secret), and Shoutrrr static servicemap.go audit in TELL-61 notes and docs/development.md.
+- [x] task ci (including govulncheck and race tests) passes
+  Evidence: task ci (gofmt, vet, staticcheck, changelog, unit tests, race tests, smoke tests, gitleaks, govulncheck) passed on rebased commit 851ad48.
+
+## Notes
+
+Measurements (commit 851ad48):\n- bin/tell size: 36,095,010 bytes (34.42 MB) -> 25,026,866 bytes (23.87 MB), -11.07 MB (-30.7%)\n- go list -m all module count: 151 -> 49 (-102 modules, -67.5%)\n- Dropped: github.com/betterleaks/betterleaks, github.com/mholt/archives (and all archive/decompression transitives), github.com/google/go-github/v72, github.com/pkoukk/tiktoken-go, github.com/expr-lang/expr\n- Benchmarks (Apple M5 Max, go test -bench BenchmarkScanSecrets -benchmem ./internal/delivery): BenchmarkScanSecretsClean 694.3 ns/op (1152 B/op, 7 allocs/op); BenchmarkScanSecretsWithSecret 12137 ns/op (2952 B/op, 31 allocs/op)\n- Shoutrrr audit: github.com/nicholas-fedor/shoutrrr@v0.25.0 pkg/router/servicemap.go statically imports all 30 services (including xmpp, mqtt, and gorilla/websocket) with no build tags or selective registration API. Dropping those transitives would require removing or forking shoutrrr or bypassing pkg/router; retained as-is and documented in docs/development.md.
+
+## Summary
+
+Replaced github.com/betterleaks/betterleaks runtime dependency with a self-contained pure-Go scanner (internal/delivery/secrets.go, internal/delivery/secrets_filter.go) backed by pinned upstream rules (internal/delivery/gitleaks.toml, v1.10.1), reducing bin/tell from 34.42 MB to 23.87 MB (-30.7%) and go list -m all from 151 to 49 modules (-67.5%). Audited shoutrrr@v0.25.0 (pkg/router/servicemap.go statically imports all 30 services with no build tags or selective registry) and documented both in docs/development.md. Committed and fast-forward merged to main as 851ad48; verified with task ci.

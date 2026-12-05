@@ -1,7 +1,7 @@
 ---
 id: TELL-33
 title: Add Pushover remote acknowledgement webhook source to tell listen
-status: todo
+status: done
 type: feature
 priority: medium
 labels: [notify, escalation, listen]
@@ -9,7 +9,7 @@ blocked_by: [TELL-42, TELL-62]
 related: [TELL-26, TELL-27, TELL-29, TELL-35, TELL-36, TELL-38]
 rank: af878787878787867
 created: 2026-10-20T19:35:00Z
-updated: 2026-12-05T17:44:15Z
+updated: 2026-12-05T18:32:38Z
 ---
 
 ## Context
@@ -51,10 +51,18 @@ Unit and integration tests over local loopback HTTP (no external network or clou
 
 ## Acceptance criteria
 
-- [ ] listen.pushover (callback_secret_env) is personal-only (rejected in shared tell.yaml, documented in schemas, stripped by ChildEnv) and tell listen inspection prints only variable name and HTTP bind address without binding a socket
+- [x] listen.pushover (callback_secret_env) is personal-only (rejected in shared tell.yaml, documented in schemas, stripped by ChildEnv) and tell listen inspection prints only variable name and HTTP bind address without binding a socket
+  Evidence: Added personal-only listen.pushover.callback_secret_env in internal/config, updated tell.schema.json/tell.shared.schema.json, stripped in ChildEnv/ProviderEnv, and added non-binding inspection in tell/tell listen/tell doctor; verified by TestPushoverListenPersonalConfigurationAndCredentialIsolation, TestSharedConfigSchemaRuntimeParity, and TestPushoverListenInspectionAndDoctorNeverBind.
 
-- [ ] POST /pushover/<key>/<hmac> verifies HMAC-SHA256(secret, key) in constant time before parsing the form body; valid callbacks return 202 (200 on duplicate) and emit envelope {source: pushover, type: acknowledged, id: receipt, data: {key, receipt, acknowledged, ...}} to matching listen.routes actions
+- [x] POST /pushover/<key>/<hmac> verifies HMAC-SHA256(secret, key) in constant time before parsing the form body; valid callbacks return 202 (200 on duplicate) and emit envelope {source: pushover, type: acknowledged, id: receipt, data: {key, receipt, acknowledged, ...}} to matching listen.routes actions
+  Evidence: Implemented POST /pushover/<key>/<hmac> in internal/listen/pushover.go with constant-time HMAC-SHA256(secret, key) verification before body parsing, form validation, 202/200 dedup, and standard envelope emission to listen.routes; verified by TestPushoverCallbackAdmitsDeduplicatesAndRunsAction.
 
-- [ ] Missing or invalid HMAC returns 401 body-free, executes no action, and logs safe diagnostics containing no secret, HMAC, URL path, receipt, or body; tell listen github pushover share listen.http.addr via the TELL-62 router
+- [x] Missing or invalid HMAC returns 401 body-free, executes no action, and logs safe diagnostics containing no secret, HMAC, URL path, receipt, or body; tell listen github pushover share listen.http.addr via the TELL-62 router
+  Evidence: Invalid/missing HMAC returns 401 body-free with safe reason=invalid_signature diagnostic (no secret/HMAC/key/path/receipt/body); shared loopback HTTP router mounts /github and /pushover/ together on listen.http.addr; verified by TestPushoverCallbackRejectsInvalidAuthAndMalformedPayloadsSafely and TestGitHubAndPushoverShareLoopbackHTTPRouter.
 
-- [ ] Tell Go code holds no durable state and never invokes or reads a scheduler; examples/escalate and docs/listening.md document remote ack setup and receipt-check fallback; task ci (including race detector) passes
+- [x] Tell Go code holds no durable state and never invokes or reads a scheduler; examples/escalate and docs/listening.md document remote ack setup and receipt-check fallback; task ci (including race detector) passes
+  Evidence: Tell Go code holds no durable state or scheduler references; added examples/escalate/ack-callback.sh and documented remote ack setup, cloudflared ingress, and receipt-check fallback in examples/escalate/README.md, docs/listening.md, docs/configuration.md, docs/design.md, and README.md; task ci (including -race, staticcheck, gitleaks, smoke, govulncheck) passed on commit 454e5c9.
+
+## Summary
+
+Added personal-only listen.pushover source (POST /pushover/<key>/<hmac> on shared loopback HTTP router), CLI/doctor/schema integration, examples/escalate/ack-callback.sh, and docs. Committed and fast-forward merged to main as 454e5c9; task ci passed; worktree tell-33 removed.

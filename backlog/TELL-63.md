@@ -1,13 +1,13 @@
 ---
 id: TELL-63
 title: Add MCP targets tool, doctor level parameter, and skip redundant config loads
-status: todo
+status: done
 type: enhancement
 priority: medium
 labels: [mcp]
 blocked_by: [TELL-59]
 created: 2026-12-05T17:43:46Z
-updated: 2026-12-05T17:43:46Z
+updated: 2026-12-05T18:13:02Z
 ---
 
 ## Context
@@ -51,7 +51,15 @@ Unit tests in `internal/mcp` verifying: (1) `notify`/`send` without overrides wo
 
 ## Acceptance criteria
 
-- [ ] MCP notify and send skip the second config.Load when no override arguments are provided; existing override precedence and mcp.agent_targets checks remain intact
-- [ ] Read-only MCP targets tool lists send targets when mcp.agent_targets: true (supporting optional via and herdr_session filters) and refuses with agent_targets_disabled when disabled; covered by MCP tests
-- [ ] MCP doctor accepts optional level (low|normal|high|critical), checks that level's steps without requiring mcp.agent_targets, and rejects invalid levels with invalid_level; covered by MCP tests
-- [ ] MCP documentation in README.md and docs/design.md is updated; task ci passes
+- [x] MCP notify and send skip the second config.Load when no override arguments are provided; existing override precedence and mcp.agent_targets checks remain intact
+  Evidence: Guarded second config.Load in MCP notify and send on hasOverrides; verified override precedence and mcp.agent_targets enforcement via go test -race ./internal/mcp (PASS, commit 0209d9c).
+- [x] Read-only MCP targets tool lists send targets when mcp.agent_targets: true (supporting optional via and herdr_session filters) and refuses with agent_targets_disabled when disabled; covered by MCP tests
+  Evidence: Added read-only MCP targets tool (via, herdr_session) gated by mcp.agent_targets in discovery and execution, returning usage/agent_targets_disabled when disabled; verified in TestMCPToolsAndRoutingBoundary (go test -race ./internal/mcp, PASS, commit 0209d9c).
+- [x] MCP doctor accepts optional level (low|normal|high|critical), checks that level's steps without requiring mcp.agent_targets, and rejects invalid levels with invalid_level; covered by MCP tests
+  Evidence: Added optional level (low|normal|high|critical) to MCP doctor without requiring mcp.agent_targets, returning usage/invalid_level on invalid values; verified in TestMCPToolsAndRoutingBoundary (go test -race ./internal/mcp, PASS, commit 0209d9c).
+- [x] MCP documentation in README.md and docs/design.md is updated; task ci passes
+  Evidence: Updated README.md and docs/design.md MCP sections for targets and doctor.level; task ci (gitleaks, govulncheck, gofmt, go vet, staticcheck, git-cliff, go test, go test -race, smoke) and task check:staged passed (commit 0209d9c merged to main).
+
+## Summary
+
+Added read-only MCP targets tool (gated by mcp.agent_targets: true, with optional via and herdr_session filters), added optional level parameter to MCP doctor (with invalid_level validation and no agent_targets requirement), and skipped redundant config.Load calls in MCP notify/send when no overrides are passed. Updated README.md and docs/design.md. Verified with go test -race ./internal/mcp, task ci, and task check:staged. Merged commit 0209d9c onto main and removed the worktree.

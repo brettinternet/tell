@@ -1,13 +1,13 @@
 ---
 id: TELL-62
 title: Extract shared loopback HTTP webhook router for tell listen
-status: todo
+status: done
 type: enhancement
 priority: medium
 labels: [listen]
 blocked_by: [TELL-57]
 created: 2026-12-05T17:43:46Z
-updated: 2026-12-05T17:43:46Z
+updated: 2026-12-05T18:16:14Z
 ---
 
 ## Context
@@ -41,7 +41,15 @@ Unit tests in `internal/listen` covering multi-route loopback HTTP sharing, 404/
 
 ## Acceptance criteria
 
-- [ ] Shared loopback HTTP router in internal/listen binds listen.http.addr once per Capture run only when at least one HTTP webhook source is selected; Slack-only and bare inspection runs never bind
-- [ ] GitHub webhook source mounts /github on the shared router while preserving all existing status codes (200/202/204/400/401/403/404/405/413/415/431/503), timeouts, 16 KiB header limit, 16-reader limit, body-free responses, and shutdown behavior
-- [ ] A test registers two webhook routes on the shared router and verifies concurrent dispatch on one listen.http.addr, 404 on unknown paths, clean shutdown, and listener cleanup on prepare failure
-- [ ] task ci (including race detector) passes
+- [x] Shared loopback HTTP router in internal/listen binds listen.http.addr once per Capture run only when at least one HTTP webhook source is selected; Slack-only and bare inspection runs never bind
+  Evidence: Added internal/listen/http.go (httpRouter) coordinated by runSources in internal/listen/capture.go; binds listen.http.addr lazily on first mounted HTTP webhook route, leaving Slack-only and inspection runs unbound. Verified by go test -race ./internal/listen ./internal/cli.
+- [x] GitHub webhook source mounts /github on the shared router while preserving all existing status codes (200/202/204/400/401/403/404/405/413/415/431/503), timeouts, 16 KiB header limit, 16-reader limit, body-free responses, and shutdown behavior
+  Evidence: Refactored internal/listen/github.go to mount /github on httpRouter while preserving all HTTP hardening invariants, status codes, timeouts, 16 KiB header limit, 16-reader limit, body-free responses, and shutdown behavior. Verified by internal/listen/github_test.go and internal/cli/github_test.go.
+- [x] A test registers two webhook routes on the shared router and verifies concurrent dispatch on one listen.http.addr, 404 on unknown paths, clean shutdown, and listener cleanup on prepare failure
+  Evidence: Added internal/listen/http_test.go covering two concurrent webhook routes on one listen.http.addr, body-free 404 on unknown/encoded paths, 405 on wrong method, clean shutdown, and listener cleanup on duplicate-path, conflicting-addr, and sibling prepare failure. Passed go test -race ./internal/listen.
+- [x] task ci (including race detector) passes
+  Evidence: Ran task ci (gofmt, vet, staticcheck, race tests, smoke tests, gitleaks, govulncheck) on rebased commit e37c364; exited 0.
+
+## Summary
+
+Extracted shared loopback HTTP webhook router (internal/listen/http.go) coordinated by runSources (internal/listen/capture.go) and mounted GitHub /github on it (internal/listen/github.go). Added multi-route and cleanup tests in internal/listen/http_test.go. Merged as e37c364 on main; task ci passed.
