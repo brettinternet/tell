@@ -225,6 +225,7 @@ func checkRouteWithEnv(ctx context.Context, cfg config.Config, route, platform, 
 		if urlsEnv != "" {
 			value, _ := os.LookupEnv(urlsEnv)
 			env = replaceEnvironment(os.Environ(), "APPRISE_URLS", value)
+			ctx = withAllowedChildEnv(ctx, "APPRISE_URLS")
 		} else if cfg.Apprise.Tag != "" {
 			env = removeEnvironment(os.Environ(), "APPRISE_URLS")
 		}

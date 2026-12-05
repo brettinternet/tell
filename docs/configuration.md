@@ -22,7 +22,10 @@ each level replaces the lower one whole.
 
 `.git/tell.yaml` lives in the common Git directory, so linked worktrees share
 it and clones cannot supply it. Tell resolves `.git` and `commondir` pointer
-files itself; it never runs `git` or reads `GIT_DIR`.
+files itself; it never runs `git` or reads `GIT_DIR`. Symlinks at `.git` or its
+targets are ignored, and `.git` pointer files must resolve outside the working
+tree to real Git directories (`HEAD`, plus `objects/` and `refs/` on the common
+directory).
 
 `-c FILE` / `--config FILE` / `TELL_CONFIG` replaces every automatic file. The
 file must exist and is trusted as personal. Defaults, environment, and flags
@@ -50,11 +53,13 @@ Origins are `default`, a file path, `env NAME`, or `flag --name`.
 
 ### Personal routing
 
-These fields choose destinations, so shared `tell.yaml` rejects them even if a
-higher layer overrides them: `notify.via`, `notify.levels`, `notify.fallback_on`,
-`notify.fallback_notice`, `notify.command`, `notify.desktop.on_click`, `apprise.config`,
-`shoutrrr.urls_env`, the whole `pushover` block, `imessage.to`, `herdr.session`, `send.via`, `send.to`, `send.from`, `secrets.policy`, `mcp.agent_targets`, and
-the whole `listen` block.
+Shared `tell.yaml` uses a fail-closed allowlist: only `version`, `timeout`,
+`apprise.tag`, and `apprise.format` are allowed. Every other key — including
+`notify.via`, `notify.levels`, `notify.fallback_on`, `notify.fallback_notice`,
+`notify.command`, `notify.desktop.on_click`, `apprise.config`,
+`shoutrrr.urls_env`, the whole `pushover` block, `imessage.to`, `herdr.session`,
+`send.via`, `send.to`, `send.from`, `secrets.policy`, `mcp.agent_targets`, and
+the whole `listen` block — is rejected even if a higher layer overrides it.
 
 ```console
 $ tell config check
@@ -244,6 +249,16 @@ Provider URLs and credentials are never accepted; keep them with the provider
 (Pushover keeps them in environment variables you name).
 Removed settings are rejected: `notify.via: stdout`, `hcom.to`, `TELL_HCOM_TO`
 (use `send.to`, `TELL_SEND_TO`).
+
+Third-party delivery provider subprocesses (`apprise`, `herdr`, `hcom`,
+`osascript`, `notify-send`, `Tell.app`, `notify.command`, and `doctor` probes)
+strip all configured inbound and outbound credential variables
+(`listen.slack.app_token_env`, `listen.github.secret_env`, `pushover.token_env`,
+`pushover.user_env`, `shoutrrr.urls_env`, and per-step `urls_env`, `token_env`,
+and `user_env` across `notify.via` and `notify.levels`), passing `APPRISE_URLS`
+only to an Apprise step that explicitly selects it. Listener `listen.routes[].run`
+commands strip only inbound listener credentials so run actions can still invoke
+follow-up commands such as `tell pushover cancel`.
 
 ## Invocation flags
 

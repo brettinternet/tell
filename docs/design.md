@@ -195,7 +195,10 @@ acknowledged in the app); the caller stores the receipt, not Tell.
 with bounded in-memory ingress, duplicate suppression, and a four-slot action
 executor. Acknowledgments mean transport receipt, not durability: restart,
 sleep, or overflow can lose events, and actions never retry. Inbound
-credentials are stripped from every child. See [listening](listening.md).
+credentials are stripped from every child; third-party delivery provider
+subprocesses also strip configured outbound credential variables, while
+`listen.routes[].run` retains them so run actions can invoke commands such as
+`tell pushover cancel`. See [listening](listening.md).
 
 ## MCP
 

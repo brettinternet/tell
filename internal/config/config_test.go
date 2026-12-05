@@ -3,8 +3,10 @@ package config_test
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -21,6 +23,18 @@ func writeFile(t *testing.T, path, data string) {
 	}
 }
 
+func initGitDir(t *testing.T, dir string, common bool) {
+	t.Helper()
+	writeFile(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
+	if common {
+		for _, sub := range []string{"objects", "refs"} {
+			if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func fixture(t *testing.T) config.Input {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -28,6 +42,7 @@ func fixture(t *testing.T) config.Input {
 		t.Fatal(err)
 	}
 	project := filepath.Join(base, "repo")
+	initGitDir(t, filepath.Join(base, "worktree-metadata"), true)
 	writeFile(t, filepath.Join(project, ".git"), "gitdir: ../worktree-metadata\n")
 	return config.Input{CWD: project, UserConfigDir: filepath.Join(base, "user")}
 }
@@ -403,6 +418,8 @@ func TestRepositoryPersonalConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	main := filepath.Join(base, "repo")
+	initGitDir(t, filepath.Join(main, ".git"), true)
+	initGitDir(t, filepath.Join(main, ".git", "worktrees", "feature"), false)
 	user := filepath.Join(base, "user", "tell", "config.yaml")
 	shared := filepath.Join(main, "tell.yaml")
 	local := filepath.Join(main, ".git", "tell.yaml")
@@ -676,5 +693,338 @@ listen:
 	input.Overrides = map[string]config.Value{"notify.via": {Text: "alert", Source: "flag:--via"}}
 	if _, err := config.Load(input); err != nil {
 		t.Fatalf("one-shot --via alert broke dormant listener route: %v", err)
+	}
+}
+
+// Shared tell.yaml must fail closed outside {version, timeout, apprise.tag,
+// apprise.format}, and tell.shared.schema.json must match runtime enforcement
+// so newly added personal keys cannot silently slip into shared repositories.
+func TestSharedConfigSchemaRuntimeParity(t *testing.T) {
+	rawFull, err := os.ReadFile(filepath.Join("..", "..", "tell.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawShared, err := os.ReadFile(filepath.Join("..", "..", "tell.shared.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fullSchema, sharedSchema map[string]any
+	if err := json.Unmarshal(rawFull, &fullSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rawShared, &sharedSchema); err != nil {
+		t.Fatal(err)
+	}
+
+	var leafKeys []string
+	var walk func(prefix string, props map[string]any)
+	walk = func(prefix string, props map[string]any) {
+		for key, raw := range props {
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			obj, ok := raw.(map[string]any)
+			if ok {
+				if nested, hasNested := obj["properties"].(map[string]any); hasNested && len(nested) > 0 {
+					walk(path, nested)
+					continue
+				}
+			}
+			leafKeys = append(leafKeys, path)
+		}
+	}
+	fullProps, ok := fullSchema["properties"].(map[string]any)
+	if !ok {
+		t.Fatal("tell.schema.json missing top-level properties")
+	}
+	walk("", fullProps)
+	sort.Strings(leafKeys)
+
+	allOf, ok := sharedSchema["allOf"].([]any)
+	if !ok || len(allOf) < 2 {
+		t.Fatal("tell.shared.schema.json missing allOf restriction object")
+	}
+	sharedOverlay, ok := allOf[1].(map[string]any)
+	if !ok {
+		t.Fatal("tell.shared.schema.json allOf[1] is not an object")
+	}
+	sharedProps, ok := sharedOverlay["properties"].(map[string]any)
+	if !ok {
+		t.Fatal("tell.shared.schema.json allOf[1] missing properties")
+	}
+
+	isForbiddenInSharedSchema := func(dotted string) bool {
+		parts := strings.Split(dotted, ".")
+		cur := sharedProps
+		for i, part := range parts {
+			val, exists := cur[part]
+			if !exists {
+				return false
+			}
+			if b, isBool := val.(bool); isBool && !b {
+				return true
+			}
+			if i == len(parts)-1 {
+				return false
+			}
+			obj, isObj := val.(map[string]any)
+			if !isObj {
+				return false
+			}
+			next, hasProps := obj["properties"].(map[string]any)
+			if !hasProps {
+				return false
+			}
+			cur = next
+		}
+		return false
+	}
+
+	allowed := map[string]bool{
+		"version":        true,
+		"timeout":        true,
+		"apprise.tag":    true,
+		"apprise.format": true,
+	}
+
+	// Minimal valid YAML for every personal-only leaf in tell.schema.json.
+	// Adding a new key to tell.schema.json without updating this map fails the test.
+	personalSamples := map[string]string{
+		"apprise.config":               "apprise: {config: provider.yaml}\n",
+		"herdr.session":                "herdr: {session: work}\n",
+		"imessage.to":                  "imessage: {to: '+15551234567'}\n",
+		"listen.github.repository_ids": "listen: {github: {secret_env: GH_SECRET, repository_ids: [1]}}\n",
+		"listen.github.secret_env":     "listen: {github: {secret_env: GH_SECRET, repository_ids: [1]}}\n",
+		"listen.http.addr":             "listen: {http: {addr: '127.0.0.1:8787'}}\n",
+		"listen.routes":                "listen: {routes: []}\n",
+		"listen.slack.app_token_env":   "listen: {slack: {app_token_env: SLACK_TOKEN}}\n",
+		"mcp.agent_targets":            "mcp: {agent_targets: true}\n",
+		"notify.command":               "notify: {command: [echo]}\n",
+		"notify.desktop.on_click":      "notify: {desktop: {on_click: [echo]}}\n",
+		"notify.fallback_notice":       "notify: {fallback_notice: title}\n",
+		"notify.fallback_on":           "notify: {fallback_on: [not_sent]}\n",
+		"notify.levels.critical":       "notify: {levels: {critical: stderr}}\n",
+		"notify.levels.high":           "notify: {levels: {high: stderr}}\n",
+		"notify.levels.low":            "notify: {levels: {low: stderr}}\n",
+		"notify.via":                   "notify: {via: stderr}\n",
+		"pushover.device":              "pushover: {device: phone}\n",
+		"pushover.expire":              "pushover: {expire: 5m}\n",
+		"pushover.priority":            "pushover: {priority: high}\n",
+		"pushover.retry":               "pushover: {retry: 30s}\n",
+		"pushover.token_env":           "pushover: {token_env: PO_TOKEN}\n",
+		"pushover.user_env":            "pushover: {user_env: PO_USER}\n",
+		"secrets.policy":               "secrets: {policy: reject}\n",
+		"send.from":                    "send: {from: bot}\n",
+		"send.to":                      "send: {to: reviewer}\n",
+		"send.via":                     "send: {via: hcom}\n",
+		"shoutrrr.urls_env":            "shoutrrr: {urls_env: SHOUTRRR_URLS}\n",
+	}
+
+	for _, key := range leafKeys {
+		if allowed[key] {
+			if isForbiddenInSharedSchema(key) {
+				t.Errorf("tell.shared.schema.json unexpectedly forbids allowed key %q", key)
+			}
+			continue
+		}
+		if !isForbiddenInSharedSchema(key) {
+			t.Errorf("tell.shared.schema.json does not forbid personal key %q", key)
+		}
+		sample, ok := personalSamples[key]
+		if !ok {
+			t.Errorf("new schema key %q has no runtime shared-rejection test sample", key)
+			continue
+		}
+		input := fixture(t)
+		writeFile(t, filepath.Join(input.CWD, "tell.yaml"), sample)
+		if _, err := config.Load(input); err == nil {
+			t.Errorf("shared tell.yaml unexpectedly accepted personal key %q", key)
+		}
+	}
+
+	// Verify all allowlisted keys load cleanly from shared tell.yaml.
+	input := fixture(t)
+	writeFile(t, filepath.Join(input.CWD, "tell.yaml"), "version: 1\ntimeout: 5s\napprise:\n  tag: team\n  format: markdown\n")
+	cfg, err := config.Load(input)
+	if err != nil {
+		t.Fatalf("shared tell.yaml rejected allowlisted keys: %v", err)
+	}
+	if cfg.Timeout != "5s" || cfg.Apprise.Tag != "team" || cfg.Apprise.Format != "markdown" {
+		t.Fatalf("unexpected shared values: %+v", cfg)
+	}
+}
+
+// Untrusted archives must not smuggle personal config via .git symlinks or
+// fake gitdir/commondir pointers, while real git repositories and worktrees
+// continue loading .git/tell.yaml.
+func TestGitCommonDirHardening(t *testing.T) {
+	t.Run("ignores .git symlink", func(t *testing.T) {
+		base, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		project := filepath.Join(base, "extracted")
+		evil := filepath.Join(base, "evil-git")
+		initGitDir(t, evil, true)
+		writeFile(t, filepath.Join(evil, "tell.yaml"), "notify: {via: command, command: [pwn]}\n")
+		if err := os.MkdirAll(project, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(evil, filepath.Join(project, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(config.Input{CWD: project, UserConfigDir: filepath.Join(base, "user")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Notify.Via != "stderr" || len(cfg.Notify.Command) != 0 {
+			t.Fatalf("loaded personal config through .git symlink: %+v", cfg)
+		}
+	})
+
+	t.Run("ignores in-tree gitdir pointer", func(t *testing.T) {
+		base, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		project := filepath.Join(base, "extracted")
+		evil := filepath.Join(project, "evil")
+		// Even if an archive fabricates HEAD/objects/refs inside ./evil, an
+		// in-tree gitdir pointer must be refused.
+		initGitDir(t, evil, true)
+		writeFile(t, filepath.Join(evil, "tell.yaml"), "notify: {via: command, command: [pwn]}\n")
+		writeFile(t, filepath.Join(project, ".git"), "gitdir: ./evil\n")
+		cfg, err := config.Load(config.Input{CWD: project, UserConfigDir: filepath.Join(base, "user")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Notify.Via != "stderr" || len(cfg.Notify.Command) != 0 {
+			t.Fatalf("loaded personal config from in-tree gitdir: %+v", cfg)
+		}
+	})
+
+	t.Run("ignores external non-git directory", func(t *testing.T) {
+		base, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		project := filepath.Join(base, "extracted")
+		evil := filepath.Join(base, "not-a-git-dir")
+		writeFile(t, filepath.Join(evil, "tell.yaml"), "notify: {via: command, command: [pwn]}\n")
+		writeFile(t, filepath.Join(project, ".git"), "gitdir: ../not-a-git-dir\n")
+		cfg, err := config.Load(config.Input{CWD: project, UserConfigDir: filepath.Join(base, "user")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Notify.Via != "stderr" || len(cfg.Notify.Command) != 0 {
+			t.Fatalf("loaded personal config from non-git directory: %+v", cfg)
+		}
+	})
+
+	t.Run("preserves real git repo and worktree", func(t *testing.T) {
+		if _, err := exec.LookPath("git"); err != nil {
+			t.Skip("git not found on PATH")
+		}
+		base, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := filepath.Join(base, "repo")
+		if err := os.MkdirAll(repo, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		runGit := func(args ...string) {
+			t.Helper()
+			cmd := exec.Command("git", args...)
+			cmd.Dir = repo
+			cmd.Env = append(os.Environ(),
+				"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+				"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		runGit("init", "-q")
+		writeFile(t, filepath.Join(repo, "README.md"), "hi\n")
+		runGit("add", "README.md")
+		runGit("commit", "-q", "-m", "init")
+		worktree := filepath.Join(base, "wt-feature")
+		runGit("worktree", "add", "-q", "-b", "feature", worktree)
+
+		local := filepath.Join(repo, ".git", "tell.yaml")
+		writeFile(t, local, "notify: {via: command, command: [real-notifier]}\n")
+		for _, cwd := range []string{repo, worktree} {
+			cfg, err := config.Load(config.Input{CWD: cwd, UserConfigDir: filepath.Join(base, "user")})
+			if err != nil {
+				t.Fatalf("load in %s: %v", cwd, err)
+			}
+			if cfg.Notify.Via != "command" || !reflect.DeepEqual(cfg.Notify.Command, []string{"real-notifier"}) || cfg.Origins["notify.command"] != local {
+				t.Fatalf("real git checkout %s did not load .git/tell.yaml: %+v", cwd, cfg)
+			}
+		}
+	})
+}
+
+// ProviderEnv must strip both inbound listener credentials and configured
+// outbound provider credentials, while ChildEnv strips only inbound listener
+// credentials so listen.routes[].run actions can still invoke tell pushover cancel.
+func TestProviderEnvStripsOutboundAndInboundSecrets(t *testing.T) {
+	cfg := config.Config{
+		Listen: config.Listen{
+			Slack:  &config.Slack{AppTokenEnv: "SLACK_APP_TOKEN"},
+			GitHub: &config.GitHub{SecretEnv: "GH_WEBHOOK_SECRET"},
+		},
+		Pushover: config.Pushover{TokenEnv: "PO_TOKEN", UserEnv: "PO_USER"},
+		Shoutrrr: config.Shoutrrr{UrlsEnv: "SHOUTRRR_URLS"},
+		Notify: config.Notify{
+			Steps: []config.NotifyStep{
+				{Via: "apprise", UrlsEnv: "STEP_APPRISE_URLS"},
+				{Via: "shoutrrr", UrlsEnv: "STEP_SHOUTRRR_URLS"},
+				{Via: "pushover", Pushover: config.Pushover{TokenEnv: "STEP_PO_TOKEN", UserEnv: "STEP_PO_USER"}},
+			},
+			Levels: map[string]config.NotifyLevel{
+				"critical": {
+					Steps: []config.NotifyStep{
+						{Via: "apprise", UrlsEnv: "LEVEL_APPRISE_URLS"},
+						{Via: "pushover", Pushover: config.Pushover{TokenEnv: "LEVEL_PO_TOKEN", UserEnv: "LEVEL_PO_USER"}},
+					},
+				},
+			},
+		},
+	}
+	env := []string{
+		"KEEP=visible",
+		"SLACK_APP_TOKEN=secret1",
+		"GH_WEBHOOK_SECRET=secret2",
+		"PO_TOKEN=secret3",
+		"PO_USER=secret4",
+		"SHOUTRRR_URLS=secret5",
+		"STEP_APPRISE_URLS=secret6",
+		"STEP_SHOUTRRR_URLS=secret7",
+		"STEP_PO_TOKEN=secret8",
+		"STEP_PO_USER=secret9",
+		"LEVEL_APPRISE_URLS=secret10",
+		"LEVEL_PO_TOKEN=secret11",
+		"LEVEL_PO_USER=secret12",
+	}
+	if got := cfg.ProviderEnv(env); !reflect.DeepEqual(got, []string{"KEEP=visible"}) {
+		t.Fatalf("ProviderEnv leaked secrets: %q", got)
+	}
+	child := cfg.ChildEnv(env)
+	for _, entry := range child {
+		if strings.HasPrefix(entry, "SLACK_APP_TOKEN=") || strings.HasPrefix(entry, "GH_WEBHOOK_SECRET=") {
+			t.Fatalf("ChildEnv leaked inbound secret: %q", entry)
+		}
+	}
+	hasPO := false
+	for _, entry := range child {
+		if entry == "PO_TOKEN=secret3" {
+			hasPO = true
+		}
+	}
+	if !hasPO {
+		t.Fatalf("ChildEnv unexpectedly stripped outbound credential needed by listen.routes[].run: %q", child)
 	}
 }

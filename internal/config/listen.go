@@ -55,7 +55,9 @@ func validateListenHTTPAddr(addr string) error {
 	return nil
 }
 
-// ChildEnv strips every named inbound credential even from unrelated outbound providers.
+// ChildEnv strips every named inbound credential from listener run actions.
+// Outbound credential variables remain available so run actions can invoke
+// follow-up commands such as tell pushover cancel.
 func (cfg Config) ChildEnv(env []string) []string {
 	secrets := map[string]bool{}
 	if name := cfg.SlackTokenEnv(); name != "" {
@@ -64,10 +66,45 @@ func (cfg Config) ChildEnv(env []string) []string {
 	if name := cfg.GitHubSecretEnv(); name != "" {
 		secrets[name] = true
 	}
+	return stripEnv(env, secrets)
+}
+
+// ProviderEnv strips every named inbound and outbound credential variable
+// before invoking third-party delivery provider subprocesses.
+func (cfg Config) ProviderEnv(env []string) []string {
+	secrets := map[string]bool{}
+	add := func(name string) {
+		if name != "" {
+			secrets[name] = true
+		}
+	}
+	add(cfg.SlackTokenEnv())
+	add(cfg.GitHubSecretEnv())
+	add(cfg.Pushover.TokenEnv)
+	add(cfg.Pushover.UserEnv)
+	add(cfg.Shoutrrr.UrlsEnv)
+	addSteps := func(steps []NotifyStep) {
+		for _, step := range steps {
+			add(step.UrlsEnv)
+			add(step.TokenEnv)
+			add(step.UserEnv)
+		}
+	}
+	addSteps(cfg.Notify.Steps)
+	for _, level := range cfg.Notify.Levels {
+		addSteps(level.Steps)
+	}
+	return stripEnv(env, secrets)
+}
+
+func stripEnv(env []string, names map[string]bool) []string {
+	if len(names) == 0 {
+		return env
+	}
 	result := make([]string, 0, len(env))
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
-		if !secrets[name] {
+		if !names[name] {
 			result = append(result, entry)
 		}
 	}

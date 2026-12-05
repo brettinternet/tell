@@ -1006,21 +1006,8 @@ func (cfg *Config) applyFile(path string, optional, shared bool) error {
 		return fmt.Errorf("config %s: %w", path, err)
 	}
 	for _, value := range values {
-		if shared {
-			if strings.HasPrefix(value.key, "listen") {
-				return fmt.Errorf("config %s:%d: listen is personal configuration; use user config, .git/tell.yaml, or --config", path, value.line)
-			}
-			// Pushover settings name credentials and page a personal device;
-			// levels choose personal destinations and have no one-shot form.
-			if strings.HasPrefix(value.key, "pushover.") || value.key == "notify.levels" {
-				return fmt.Errorf("config %s:%d: %s is personal routing; set it in user config, .git/tell.yaml, or --config instead of shared tell.yaml", path, value.line, value.key)
-			}
-			switch value.key {
-			case "secrets.policy", "notify.command", "notify.desktop.on_click":
-				return fmt.Errorf("config %s:%d: %s is personal policy; set it in user config, .git/tell.yaml, or --config instead of shared tell.yaml", path, value.line, value.key)
-			case "notify.via", "notify.fallback_on", "notify.fallback_notice", "apprise.config", "herdr.session", "shoutrrr.urls_env", "imessage.to", "send.via", "send.to", "send.from", "mcp.agent_targets":
-				return fmt.Errorf("config %s:%d: %s is personal routing; set it in user config, .git/tell.yaml, --config, environment, or flags instead of shared tell.yaml", path, value.line, value.key)
-			}
+		if shared && !sharedAllowedKeys[value.key] {
+			return sharedKeyError(path, value)
 		}
 		if value.key == "notify.command" {
 			cfg.Notify.Command = value.argv
@@ -1077,6 +1064,29 @@ func (cfg *Config) applyFile(path string, optional, shared bool) error {
 	return nil
 }
 
+// sharedAllowedKeys is the explicit fail-closed allowlist of keys permitted in
+// shared tell.yaml (besides version, which is validated during YAML parsing).
+// Every other key is rejected as personal-only.
+var sharedAllowedKeys = map[string]bool{
+	"timeout":        true,
+	"apprise.tag":    true,
+	"apprise.format": true,
+}
+
+func sharedKeyError(path string, value fileValue) error {
+	if strings.HasPrefix(value.key, "listen") {
+		return fmt.Errorf("config %s:%d: listen is personal configuration; use user config, .git/tell.yaml, or --config", path, value.line)
+	}
+	switch value.key {
+	case "secrets.policy", "notify.command", "notify.desktop.on_click":
+		return fmt.Errorf("config %s:%d: %s is personal policy; set it in user config, .git/tell.yaml, or --config instead of shared tell.yaml", path, value.line, value.key)
+	case "notify.via", "notify.fallback_on", "notify.fallback_notice", "apprise.config", "herdr.session", "shoutrrr.urls_env", "imessage.to", "send.via", "send.to", "send.from", "mcp.agent_targets":
+		return fmt.Errorf("config %s:%d: %s is personal routing; set it in user config, .git/tell.yaml, --config, environment, or flags instead of shared tell.yaml", path, value.line, value.key)
+	default:
+		return fmt.Errorf("config %s:%d: %s is personal routing; set it in user config, .git/tell.yaml, or --config instead of shared tell.yaml", path, value.line, value.key)
+	}
+}
+
 // ProjectDir follows Noon's nearest config/Git boundary convention, including
 // worktree .git files. An explicit project selects exactly that directory.
 func ProjectDir(input Input) (string, error) {
@@ -1120,20 +1130,29 @@ func ProjectDir(input Input) (string, error) {
 }
 
 // gitCommonDir returns the project's common Git directory, shared by linked
-// worktrees, or "" when the project has no .git. Git refuses to commit paths
-// inside it, so repository content cannot place personal config there. Only
-// .git and commondir are read; git never runs.
+// worktrees, or "" when the project has no valid .git. Git refuses to commit
+// paths inside it, so repository content cannot place personal config there.
+// Only .git, HEAD, and commondir are read; git never runs.
+//
+// Symlinks at .git or its resolved targets are ignored. When .git is a pointer
+// file (gitdir: ...), targets inside the project tree or lacking real Git
+// directory layout (HEAD, plus objects/ and refs/ on the common directory) are
+// ignored so untrusted extracted archives cannot smuggle personal config.
 func gitCommonDir(project string) (string, error) {
 	marker := filepath.Join(project, ".git")
-	info, err := os.Stat(marker)
+	info, err := os.Lstat(marker)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("git directory %s: %w", marker, err)
 	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", nil
+	}
 	gitDir := marker
-	if !info.IsDir() {
+	fromPointer := !info.IsDir()
+	if fromPointer {
 		line, err := readGitPointer(marker)
 		target, ok := strings.CutPrefix(line, "gitdir: ")
 		if err == nil && (!ok || target == "") {
@@ -1143,10 +1162,18 @@ func gitCommonDir(project string) (string, error) {
 			return "", fmt.Errorf("git directory %s: %w", marker, err)
 		}
 		gitDir = resolvePath(project, target)
+		if !isExternalGitDir(project, gitDir) {
+			return "", nil
+		}
+	} else if !isGitDir(gitDir) {
+		return "", nil
 	}
 	// Linked worktrees name the shared directory in commondir; others are it.
 	common, err := readGitPointer(filepath.Join(gitDir, "commondir"))
 	if errors.Is(err, os.ErrNotExist) {
+		if !isGitCommonDir(gitDir) {
+			return "", nil
+		}
 		return gitDir, nil
 	}
 	if err == nil && common == "" {
@@ -1155,12 +1182,75 @@ func gitCommonDir(project string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("git directory %s: commondir: %w", gitDir, err)
 	}
-	return resolvePath(gitDir, common), nil
+	commonDir := resolvePath(gitDir, common)
+	if fromPointer && !isExternalGitDir(project, commonDir) {
+		return "", nil
+	}
+	if !isGitDir(commonDir) || !isGitCommonDir(commonDir) {
+		return "", nil
+	}
+	return commonDir, nil
+}
+
+func isExternalGitDir(project, dir string) bool {
+	if isWithinDir(project, dir) || !isGitDir(dir) {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err != nil || isWithinDir(project, resolved) {
+		return false
+	}
+	return true
+}
+
+func isWithinDir(base, target string) bool {
+	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(target))
+	if err != nil {
+		return true
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func isGitDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	return isValidGitHEAD(filepath.Join(dir, "HEAD"))
+}
+
+func isGitCommonDir(dir string) bool {
+	for _, name := range []string{"objects", "refs"} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidGitHEAD(path string) bool {
+	line, err := readGitPointer(path)
+	if err != nil || line == "" {
+		return false
+	}
+	if ref, ok := strings.CutPrefix(line, "ref: "); ok {
+		return ref != "" && !strings.ContainsAny(ref, " \t\r\n")
+	}
+	if len(line) != 40 && len(line) != 64 {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 func readGitPointer(path string) (string, error) {
-	// Opening a FIFO or device could block or read without bound.
-	if info, err := os.Stat(path); err != nil {
+	// Opening a FIFO or device could block or read without bound; refuse symlinks.
+	if info, err := os.Lstat(path); err != nil {
 		return "", err
 	} else if !info.Mode().IsRegular() {
 		return "", errors.New("must be a regular file")

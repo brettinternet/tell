@@ -300,6 +300,7 @@ func notifyStep(ctx context.Context, cfg config.Config, step config.NotifyStep, 
 				return NewResult(route, "not_sent", "missing_urls", "Apprise URL environment variable is unset or empty")
 			}
 			env = replaceEnvironment(os.Environ(), "APPRISE_URLS", value)
+			ctx = withAllowedChildEnv(ctx, "APPRISE_URLS")
 		} else if cfg.Apprise.Tag != "" {
 			env = removeEnvironment(os.Environ(), "APPRISE_URLS")
 		}
