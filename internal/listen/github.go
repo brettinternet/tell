@@ -2,16 +2,13 @@ package listen
 
 import (
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"mime"
-	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -20,14 +17,7 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	githubPath         = "/github"
-	githubHeaderLimit  = 16 << 10
-	githubReaderLimit  = 16
-	githubReadTimeout  = 5 * time.Second
-	githubWriteTimeout = 5 * time.Second
-	githubIdleTimeout  = 30 * time.Second
-)
+const githubPath = "/github"
 
 var githubEventPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 var githubDeliveryPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -46,146 +36,11 @@ func githubSpec(source SourceOptions) (sourceSpec, error) {
 		}
 		allowed[id] = true
 	}
-	return sourceSpec{name: "github", prepare: func() (preparedSource, error) {
-		listener, err := net.Listen("tcp", source.Addr)
-		if err != nil {
-			return preparedSource{}, errors.New("GitHub loopback HTTP bind failed")
-		}
-		return preparedSource{
-			name: "github",
-			run: func(ctx context.Context, a *admission, receipt func(Envelope, string)) error {
-				return serveGitHub(ctx, listener, source.Secret, allowed, a, receipt)
-			},
-			cleanup: func() { _ = listener.Close() },
-		}, nil
+	return sourceSpec{name: "github", mount: func(router *httpRouter) error {
+		return router.mount("github", source.Addr, githubPath, func(a *admission, receipt func(Envelope, string), readers chan struct{}) http.Handler {
+			return githubHandler(source.Secret, allowed, a, receipt, readers)
+		})
 	}}, nil
-}
-
-func validLoopbackAddr(addr string) error {
-	host, portText, err := net.SplitHostPort(addr)
-	if err != nil {
-		return errors.New("listen.http.addr must be a literal loopback IP and port")
-	}
-	ip := net.ParseIP(host)
-	port, portErr := strconv.ParseUint(portText, 10, 16)
-	if ip == nil || !ip.IsLoopback() || portErr != nil || port == 0 || strconv.FormatUint(port, 10) != portText {
-		return errors.New("listen.http.addr must be a literal loopback IP and port from 1 to 65535")
-	}
-	return nil
-}
-
-func serveGitHub(ctx context.Context, listener net.Listener, secret string, allowed map[int64]bool, admission *admission, receipt func(Envelope, string)) error {
-	receipt(Envelope{}, "connecting")
-	readers := make(chan struct{}, githubReaderLimit)
-	server := &http.Server{
-		Handler:                      githubHandler(secret, allowed, admission, receipt, readers),
-		DisableGeneralOptionsHandler: true,
-		ReadHeaderTimeout:            githubReadTimeout,
-		ReadTimeout:                  githubReadTimeout,
-		WriteTimeout:                 githubWriteTimeout,
-		IdleTimeout:                  githubIdleTimeout,
-		MaxHeaderBytes:               githubHeaderLimit,
-		ErrorLog:                     log.New(io.Discard, "", 0),
-	}
-	server.SetKeepAlivesEnabled(false)
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(&headerLimitListener{Listener: listener}) }()
-	receipt(Envelope{}, "connected")
-	select {
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), githubReadTimeout)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			_ = server.Close()
-		}
-		<-done
-		receipt(Envelope{}, "stopped")
-		return nil
-	case err := <-done:
-		receipt(Envelope{}, "stopped")
-		if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
-			return nil
-		}
-		return errors.New("GitHub loopback HTTP source failed")
-	}
-}
-
-type headerLimitListener struct{ net.Listener }
-
-func (listener *headerLimitListener) Accept() (net.Conn, error) {
-	connection, err := listener.Listener.Accept()
-	if err != nil {
-		return nil, err
-	}
-	return &headerLimitConn{Conn: connection}, nil
-}
-
-type headerLimitConn struct {
-	net.Conn
-	header     []byte
-	pending    []byte
-	complete   bool
-	rejected   bool
-	pendingErr error
-}
-
-func (connection *headerLimitConn) Read(buffer []byte) (int, error) {
-	if len(buffer) == 0 {
-		return 0, nil
-	}
-	if len(connection.pending) > 0 {
-		return connection.readPending(buffer)
-	}
-	if connection.rejected {
-		return 0, io.EOF
-	}
-	if connection.complete {
-		return connection.Conn.Read(buffer)
-	}
-	for {
-		readSize := len(buffer)
-		if remaining := githubHeaderLimit + 1 - len(connection.header); readSize > remaining {
-			readSize = remaining
-		}
-		chunk := make([]byte, readSize)
-		n, err := connection.Conn.Read(chunk)
-		if n > 0 {
-			connection.header = append(connection.header, chunk[:n]...)
-			if end := bytes.Index(connection.header, []byte("\r\n\r\n")); end >= 0 {
-				if end+4 > githubHeaderLimit {
-					return connection.rejectHeader()
-				}
-				connection.complete = true
-				connection.pending = connection.header
-				connection.header = nil
-				connection.pendingErr = err
-				return connection.readPending(buffer)
-			}
-			if len(connection.header) > githubHeaderLimit {
-				return connection.rejectHeader()
-			}
-		}
-		if err != nil {
-			return 0, err
-		}
-	}
-}
-
-func (connection *headerLimitConn) readPending(buffer []byte) (int, error) {
-	n := copy(buffer, connection.pending)
-	connection.pending = connection.pending[n:]
-	if len(connection.pending) == 0 && connection.pendingErr != nil {
-		err := connection.pendingErr
-		connection.pendingErr = nil
-		return n, err
-	}
-	return n, nil
-}
-
-func (connection *headerLimitConn) rejectHeader() (int, error) {
-	connection.rejected = true
-	_, _ = io.WriteString(connection.Conn, "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-	return 0, io.EOF
 }
 
 func githubHandler(secret string, allowed map[int64]bool, admission *admission, receipt func(Envelope, string), readers chan struct{}) http.Handler {

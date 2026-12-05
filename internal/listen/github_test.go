@@ -46,7 +46,7 @@ func githubHMAC(body, secret string) string {
 }
 
 func githubFixtureHandler(a *admission) http.Handler {
-	return githubHandler(githubTestSecret, map[int64]bool{42: true}, a, func(Envelope, string) {}, make(chan struct{}, githubReaderLimit))
+	return githubHandler(githubTestSecret, map[int64]bool{42: true}, a, func(Envelope, string) {}, make(chan struct{}, httpReaderLimit))
 }
 
 func TestGitHubSignedWebhookEnvelopePingAndReplaySuppression(t *testing.T) {
@@ -269,13 +269,13 @@ func TestGitHubConcurrentBodyDigestAndSourceScopedIdentity(t *testing.T) {
 
 func TestGitHubActiveBodyReadersAreBounded(t *testing.T) {
 	a := newAdmission()
-	readers := make(chan struct{}, githubReaderLimit)
+	readers := make(chan struct{}, httpReaderLimit)
 	release := make(chan struct{})
 	handler := githubHandler(githubTestSecret, map[int64]bool{42: true}, a, func(Envelope, string) {}, readers)
 	body := githubBody(42, "opened")
-	started := make(chan struct{}, githubReaderLimit)
+	started := make(chan struct{}, httpReaderLimit)
 	var wg sync.WaitGroup
-	for range githubReaderLimit {
+	for range httpReaderLimit {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -288,7 +288,7 @@ func TestGitHubActiveBodyReadersAreBounded(t *testing.T) {
 			}
 		}()
 	}
-	for range githubReaderLimit {
+	for range httpReaderLimit {
 		select {
 		case <-started:
 		case <-time.After(time.Second):
@@ -491,7 +491,7 @@ func TestGitHubHTTPHeaderLimit(t *testing.T) {
 	}
 	defer connection.Close()
 	prefix, suffix := "POST /github HTTP/1.1\r\nHost: localhost\r\nX-Oversized: ", "\r\n\r\n"
-	request := prefix + strings.Repeat("x", githubHeaderLimit+1-len(prefix)-len(suffix)) + suffix
+	request := prefix + strings.Repeat("x", httpHeaderLimit+1-len(prefix)-len(suffix)) + suffix
 	if _, err := io.WriteString(connection, request); err != nil {
 		t.Fatal(err)
 	}

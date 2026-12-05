@@ -38,6 +38,7 @@ type preparedSource struct {
 type sourceSpec struct {
 	name    string
 	prepare func() (preparedSource, error)
+	mount   func(*httpRouter) error
 }
 
 type sourceError struct {
@@ -183,6 +184,7 @@ func runSources(ctx context.Context, opts CaptureOptions, specs []sourceSpec) er
 	}
 	go func() { output(outputCtx, opts.Err, diagnostics, outputTimeout, fail); outputDone <- struct{}{} }()
 
+	router := newHTTPRouter()
 	prepared := make([]preparedSource, 0, len(specs))
 	var result error
 	var failedSource string
@@ -190,19 +192,33 @@ func runSources(ctx context.Context, opts CaptureOptions, specs []sourceSpec) er
 		if ctx.Err() != nil {
 			break
 		}
-		src, err := spec.prepare()
-		if err != nil {
-			failedSource = spec.name
-			receipts[spec.name](Envelope{}, "failed reason=bind_failed")
-			result = err
-			break
+		if spec.mount != nil {
+			if err := spec.mount(router); err != nil {
+				failedSource = spec.name
+				receipts[spec.name](Envelope{}, "failed reason=bind_failed")
+				result = err
+				break
+			}
 		}
-		if src.name == "" {
-			src.name = spec.name
+		if spec.prepare != nil {
+			src, err := spec.prepare()
+			if err != nil {
+				failedSource = spec.name
+				receipts[spec.name](Envelope{}, "failed reason=bind_failed")
+				result = err
+				break
+			}
+			if src.name == "" {
+				src.name = spec.name
+			}
+			prepared = append(prepared, src)
 		}
-		prepared = append(prepared, src)
+	}
+	if result == nil && ctx.Err() == nil && router.hasRoutes() {
+		prepared = append(prepared, router.preparedSource(receipts))
 	}
 	if result != nil || ctx.Err() != nil {
+		router.close()
 		for _, src := range prepared {
 			if src.cleanup != nil {
 				src.cleanup()
