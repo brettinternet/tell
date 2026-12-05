@@ -351,7 +351,7 @@ Notifications > Tell.
 
 On Linux, `task linux:install` writes a desktop entry
 (`DBusActivatable=true`), a session D-Bus service, and an icon for
-`com.brettinternet.tell` under `~/.local/share`, all running the `tell` found
+`com.brettinternet.tell` under `$XDG_DATA_HOME` (default `~/.local/share`), all running the `tell` found
 on PATH (or `TELL=/path/to/tell`); no root, and nothing starts. Tell then posts
 through `org.gtk.Notifications` when that helper is installed and the session
 bus has an owner for it, so banners appear as **Tell**. That is GNOME Shell.
@@ -372,24 +372,38 @@ own environment:
 | directory | working directory | none; passed to `on_click` |
 
 A notification sent with [`--url`](#links) opens that URL on click instead.
-Tell turns the origin into literal argv lists and stores them in the
+On macOS, Tell turns the origin into literal argv lists and stores them in the
 notification's `userInfo`; message text is never stored there. When the
 notification is clicked, macOS relaunches Tell.app, which runs those commands
 in order (each bounded to 10 seconds, output discarded) and exits. Tell itself
-has already exited. On GNOME the actions are the notification's default action
-target; a click makes GNOME D-Bus-activate `tell desktop-click`, which runs
-them the same way, passes the activation token as `XDG_ACTIVATION_TOKEN` so the
-opened window can take focus, and exits after a few idle seconds. Linux has no
-terminal-app origin; Herdr origins work. With no terminal or Herdr origin, such as a notification
-from Noon, a click does nothing extra.
+has already exited.
+
+On GNOME, any process on the user's session D-Bus can call
+`org.freedesktop.Application.ActivateAction`, so the notification's
+`default-action-target` never carries executable argv or arbitrary environment
+variables. Instead it carries a closed, typed intent (`url`, `herdr`, or
+`on_click` origin metadata); message text is never stored there. On click,
+GNOME D-Bus-activates `tell desktop-click`, which validates the intent,
+resolves `xdg-open` or `herdr` from its own environment (or loads
+`notify.desktop.on_click` from the user's personal config under
+`$XDG_CONFIG_HOME/tell/config.yaml`, else `~/.config/tell/config.yaml`, never
+trusting shared `tell.yaml` or caller-supplied directories), strips `HERDR_*`
+(passing `HERDR_SOCKET_PATH` only for the `herdr` focus intent) and configured
+inbound credentials, sets `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID` so
+the opened window can take focus, runs the command (10 seconds each, output
+discarded), and exits after a few idle seconds. Rejecting raw `{argv, env, dir}`
+payloads keeps Tell stateless without needing per-session secret files on disk.
+Linux has no terminal-app origin; Herdr origins work. With no terminal or Herdr
+origin, such as a notification from Noon, a click does nothing extra.
 
 `notify.desktop.on_click: [argv...]` replaces the default action. It is
 personal config only, refused in shared `tell.yaml` like `notify.command`. It
 runs in the origin directory with `TELL_ORIGIN_APP`,
 `TELL_ORIGIN_HERDR_WORKSPACE`, `TELL_ORIGIN_HERDR_TAB`, `TELL_ORIGIN_CWD`, and
-`TELL_URL` (empty when unknown or unset); title and body never reach its argv or environment. A
-bare executable name resolves on Tell's PATH at send time, because the click
-relaunch only has launchd's (or the D-Bus session's) PATH.
+`TELL_URL` (empty when unknown or unset); title and body never reach its argv
+or environment. On macOS, a bare executable name resolves on Tell's PATH at
+send time because launchd's PATH is minimal; on Linux, `tell desktop-click`
+resolves it on the D-Bus session's PATH, so prefer an absolute path.
 
 Not supported: focusing the exact Herdr pane (Herdr 0.9.5 `pane focus` only
 moves by direction), action buttons or replies, opening a terminal when there

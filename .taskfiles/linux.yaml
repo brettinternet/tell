@@ -3,18 +3,21 @@ version: "3"
 vars:
   LINUX_SRC: linux
   LINUX_ID: com.brettinternet.tell
-  LINUX_SHARE: "{{.HOME}}/.local/share"
+  LINUX_SHARE:
+    sh: 'printf "%s" "${XDG_DATA_HOME:-$HOME/.local/share}"'
   # The installed tell that runs click actions; override with TELL=/path/to/tell.
   TELL:
     sh: command -v tell || true
 
 tasks:
   install:
-    desc: Register tell for desktop notification click actions under ~/.local/share (Linux, GNOME)
+    desc: Register tell for desktop notification click actions under XDG_DATA_HOME or ~/.local/share (Linux, GNOME)
     platforms: [linux]
     preconditions:
       - sh: case "{{.TELL}}" in /*) test -x "{{.TELL}}";; *) false;; esac
         msg: "tell is not on PATH; install it first or pass TELL=/absolute/path/to/tell"
+      - sh: case "{{.LINUX_SHARE}}" in /*) true;; *) false;; esac
+        msg: "XDG_DATA_HOME must be an absolute path"
     cmds:
       - mkdir -p "{{.LINUX_SHARE}}/applications" "{{.LINUX_SHARE}}/dbus-1/services" "{{.LINUX_SHARE}}/icons/hicolor/scalable/apps"
       - sed 's|@TELL@|{{.TELL}}|' "{{.LINUX_SRC}}/{{.LINUX_ID}}.desktop" > "{{.LINUX_SHARE}}/applications/{{.LINUX_ID}}.desktop"

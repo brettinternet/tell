@@ -22,6 +22,7 @@ func TestDesktopLiteralArguments(t *testing.T) {
 			record := filepath.Join(dir, "args")
 			t.Setenv("PATH", dir)
 			t.Setenv("HOME", dir) // no Tell.app: the osascript fallback is unchanged
+			t.Setenv("XDG_DATA_HOME", "")
 			t.Setenv("FIXTURE_RECORD", record)
 			// An installed Linux click helper without a session that serves
 			// org.gtk.Notifications must keep notify-send.
@@ -192,7 +193,7 @@ func TestDesktopPresence(t *testing.T) {
 // app, workspace, and tab through absolute paths the click relaunch can run.
 func TestDesktopOrigin(t *testing.T) {
 	none := captureOrigin(func(string) string { return "" }, "/work")
-	if actions := clickActions(none, nil, "", "darwin"); actions != nil {
+	if actions := clickActions(none, nil, ""); actions != nil {
 		t.Fatalf("no-origin click actions: %+v", actions)
 	}
 	env := map[string]string{
@@ -206,26 +207,13 @@ func TestDesktopOrigin(t *testing.T) {
 		{Argv: []string{"/opt/herdr", "workspace", "focus", "wQY"}, Env: socket},
 		{Argv: []string{"/opt/herdr", "tab", "focus", "wQY:t1"}, Env: socket},
 	}
-	if got := clickActions(origin, nil, "", "darwin"); !reflect.DeepEqual(got, want) {
+	if got := clickActions(origin, nil, ""); !reflect.DeepEqual(got, want) {
 		t.Fatalf("origin click actions: %+v", got)
 	}
 	// A linked notification opens its URL instead of returning to the origin.
 	link := []clickAction{{Argv: []string{"/usr/bin/open", "https://example.com/run/1"}}}
-	if got := clickActions(origin, nil, "https://example.com/run/1", "darwin"); !reflect.DeepEqual(got, link) {
+	if got := clickActions(origin, nil, "https://example.com/run/1"); !reflect.DeepEqual(got, link) {
 		t.Fatalf("URL click actions: %+v", got)
-	}
-	// Linux opens links with an absolute xdg-open and has no terminal activation.
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	link = []clickAction{{Argv: []string{filepath.Join(bin, "xdg-open"), "https://example.com/run/1"}}}
-	if got := clickActions(origin, nil, "https://example.com/run/1", "linux"); !reflect.DeepEqual(got, link) {
-		t.Fatalf("Linux URL click actions: %+v", got)
-	}
-	if got := clickActions(origin, nil, "", "linux"); !reflect.DeepEqual(got, want[1:]) {
-		t.Fatalf("Linux origin click actions: %+v", got)
 	}
 }
 

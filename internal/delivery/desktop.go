@@ -103,7 +103,7 @@ func notifyDesktopHelper(ctx context.Context, timeout time.Duration, helper stri
 		Thread  string        `json:"thread,omitempty"`
 		Sound   bool          `json:"sound,omitempty"`
 		Actions []clickAction `json:"actions,omitempty"`
-	}{message.Title, message.Body, project, message.Type == "failure", clickActions(captureOrigin(os.Getenv, cwd), onClick, message.URL, "darwin")})
+	}{message.Title, message.Body, project, message.Type == "failure", clickActions(captureOrigin(os.Getenv, cwd), onClick, message.URL)})
 	if err != nil {
 		return NewResult(route, "failed", "provider_failure", "could not encode desktop notification")
 	}
@@ -154,11 +154,11 @@ type clickAction struct {
 	Dir  string   `json:"dir,omitempty"`
 }
 
-// clickActions opens the message URL, or activates the origin terminal and
-// focuses its Herdr workspace and tab. A personal on_click command replaces
-// that default and receives the origin as TELL_ORIGIN_* and the URL as TELL_URL.
-// Linux has no terminal activation and opens URLs with xdg-open.
-func clickActions(origin desktopOrigin, onClick []string, url, platform string) []clickAction {
+// clickActions builds macOS Tell.app click actions: open the message URL, or
+// activate the origin terminal and focus its Herdr workspace and tab. A
+// personal on_click command replaces that default and receives the origin as
+// TELL_ORIGIN_* and the URL as TELL_URL. Linux uses typed intents in gtk.go.
+func clickActions(origin desktopOrigin, onClick []string, url string) []clickAction {
 	if len(onClick) > 0 {
 		argv := append([]string{}, onClick...)
 		if path, err := exec.LookPath(argv[0]); err == nil {
@@ -174,18 +174,10 @@ func clickActions(origin desktopOrigin, onClick []string, url, platform string) 
 	}
 	// A validated http(s) URL cannot be mistaken for an open flag.
 	if url != "" {
-		opener := "/usr/bin/open"
-		if platform == "linux" {
-			// The activated helper's PATH is the session's, so store an absolute path.
-			opener = "xdg-open"
-			if path, err := exec.LookPath(opener); err == nil {
-				opener, _ = filepath.Abs(path)
-			}
-		}
-		return []clickAction{{Argv: []string{opener, url}}}
+		return []clickAction{{Argv: []string{"/usr/bin/open", url}}}
 	}
 	var actions []clickAction
-	if origin.App != "" && platform == "darwin" {
+	if origin.App != "" {
 		actions = append(actions, clickAction{Argv: []string{"/usr/bin/open", "-b", origin.App}})
 	}
 	if origin.Herdr != "" {
