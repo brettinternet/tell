@@ -39,6 +39,16 @@ func TestPrepareExternalSendProvenanceAndSecretPolicy(t *testing.T) {
 	if _, _, reason := PrepareSendMessage(cfg, "api_key="+secret, "inform", "slack", "Ev-3"); reason != "secret_detected" {
 		t.Fatalf("reject policy reason = %q", reason)
 	}
+
+	cfg.Secrets.Policy = "redact"
+	cfg.Send.From = strings.Repeat("x", bodyLimit)
+	message, _, reason = PrepareSendMessage(cfg, "event body", "inform", "", "")
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	if len(message.Body) > bodyLimit {
+		t.Fatalf("send provenance exceeded body limit: %d bytes", len(message.Body))
+	}
 }
 
 // Truncation must preserve UTF-8 rune boundaries and exact marker budgeting
@@ -58,6 +68,8 @@ func TestTruncateUTF8Boundaries(t *testing.T) {
 		{name: "two_byte_mid_rune", text: "aééxxxxxxxxxxxx", limit: 15, want: "aé" + truncationMarker},
 		{name: "four_byte_mid_rune", text: "a😀bxxxxxxxxxx", limit: 15, want: "a" + truncationMarker},
 		{name: "marker_only_limit", text: "hello world!", limit: len(truncationMarker), want: truncationMarker},
+		{name: "smaller_than_marker", text: "hello world!", limit: 5, want: truncationMarker[:5]},
+		{name: "zero_limit", text: "hello world!", limit: 0, want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
