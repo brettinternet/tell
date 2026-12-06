@@ -1,0 +1,4 @@
+# Synthetic test fixtures in historical commits.
+851ad48d6ea33b89ed6596826a7a1d195f4f0404:internal/delivery/secrets_test.go:generic-credential-uri:68
+3145da1d036ef5d902aa911648d7b45103138b81:internal/config/notify_test.go:generic-credential-uri:140
+3145da1d036ef5d902aa911648d7b45103138b81:internal/cli/notify_cascade_test.go:generic-credential-uri:139

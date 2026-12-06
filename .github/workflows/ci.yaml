@@ -24,7 +24,7 @@ jobs:
         include:
           - os: ubuntu-latest
             fetch-depth: 0
-            mise-tools: go task gitleaks git-cliff staticcheck go:golang.org/x/vuln/cmd/govulncheck
+            mise-tools: go task betterleaks git-cliff staticcheck go:golang.org/x/vuln/cmd/govulncheck
             command: task ci
           - os: macos-latest
             fetch-depth: 1
