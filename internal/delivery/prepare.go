@@ -58,7 +58,12 @@ func PrepareSendMessage(cfg config.Config, body, intent, source, eventID string)
 	if reason != "" {
 		return Message{}, redactions, reason
 	}
-	message.Body = provenance.Body + truncateUTF8(message.Body, bodyLimit-len(provenance.Body))
+	available := bodyLimit - len(provenance.Body)
+	if available <= 0 {
+		message.Body = provenance.Body
+	} else {
+		message.Body = provenance.Body + truncateUTF8(message.Body, available)
+	}
 	return message, redactions, ""
 }
 
@@ -70,9 +75,12 @@ func truncateUTF8(text string, limit int) string {
 	if len(text) == 0 || len(text) <= limit {
 		return text
 	}
+	if limit <= 0 {
+		return ""
+	}
 	end := limit - len(truncationMarker)
 	if end <= 0 {
-		return truncationMarker
+		return truncationMarker[:limit]
 	}
 	for end > 0 && !utf8.RuneStart(text[end]) {
 		end--
