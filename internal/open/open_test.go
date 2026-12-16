@@ -214,7 +214,12 @@ fi
 	}
 	t.Setenv("HERDR_BIN_PATH", fakeHerdr)
 
-	sockPath := filepath.Join(tmp, "herdr.sock")
+	sockDir, err := os.MkdirTemp("/tmp", "ts-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "h.sock")
 	ln, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatal(err)
