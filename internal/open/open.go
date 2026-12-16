@@ -105,8 +105,11 @@ func Resolve(cfg config.Open, defaultHerdrSession, rawURL, platform string, look
 	if isHerdrFocusURL(cfg.Herdr, u, scheme) {
 		return resolveHerdr(cfg.Herdr, defaultHerdrSession, u, rawURL, platform, lookupHerdr)
 	}
+	if scheme == "file" {
+		return resolveBrowser(cfg, u, rawURL, platform)
+	}
 	if scheme != "http" && scheme != "https" {
-		return Plan{}, fmt.Errorf("unsupported URL scheme %q (expected http, https, or tell://herdr)", scheme)
+		return Plan{}, fmt.Errorf("unsupported URL scheme %q (expected http, https, file, or tell://herdr)", scheme)
 	}
 	if u.Host == "" || u.Hostname() == "" {
 		return Plan{}, errors.New("URL must include a hostname")

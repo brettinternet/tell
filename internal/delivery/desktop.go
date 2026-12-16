@@ -59,6 +59,11 @@ func notifyDesktop(ctx context.Context, timeout time.Duration, message Message, 
 	return NewResult(route, "accepted", "", "")
 }
 
+// DesktopHelper returns the macOS Tell.app executable path, or "" if not found.
+func DesktopHelper(platform string) string {
+	return desktopHelper(platform)
+}
+
 // desktopHelper returns the Tell.app executable, or "" when the desktop route
 // should use osascript.
 func desktopHelper(platform string) string {

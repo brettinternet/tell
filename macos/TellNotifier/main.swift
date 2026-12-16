@@ -62,6 +62,8 @@ final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDel
         switch mode {
         case "post": post()
         case "status": status()
+        case "set-default": defaultBrowser(apply: true)
+        case "default-status": defaultBrowser(apply: false)
         case "":
             if handledURL {
                 exit(code)
@@ -183,6 +185,29 @@ final class Helper: NSObject, NSApplicationDelegate, UNUserNotificationCenterDel
             ]
             print(names[settings.authorizationStatus] ?? "unknown")
             exit(0)
+        }
+    }
+
+    func defaultBrowser(apply: Bool) {
+        let appURL = Bundle.main.bundleURL.standardizedFileURL
+        Task { @MainActor in
+            let workspace = NSWorkspace.shared
+            var ok = true
+            for scheme in ["http", "https", "tell"] {
+                guard let probe = URL(string: "\(scheme)://example.invalid/") else { continue }
+                if apply, workspace.urlForApplication(toOpen: probe)?.standardizedFileURL != appURL {
+                    do {
+                        try await workspace.setDefaultApplication(at: appURL, toOpenURLsWithScheme: scheme)
+                    } catch {
+                        FileHandle.standardError.write(Data(("\(scheme): \(error.localizedDescription)\n").utf8))
+                        ok = false
+                    }
+                }
+                let actual = workspace.urlForApplication(toOpen: probe)?.standardizedFileURL
+                print("\(scheme): \(actual?.path ?? "no handler")")
+                if actual != appURL { ok = false }
+            }
+            exit(ok ? 0 : 1)
         }
     }
 
