@@ -83,6 +83,7 @@ func TestInboxPayloadMappingAndRedaction(t *testing.T) {
 		_, _ = w.Write([]byte(`{"accepted":true,"event_id":"evt_1","deduplicated":false}`))
 	})
 	t.Setenv("HERDR_WORKSPACE_ID", "")
+	t.Setenv("HERDR_TAB_ID", "")
 	t.Setenv("HERDR_PANE_ID", "")
 	t.Setenv("HERDR_AGENT_NAME", "")
 
@@ -157,6 +158,7 @@ func TestInboxHerdrOriginCapture(t *testing.T) {
 	})
 
 	t.Setenv("HERDR_WORKSPACE_ID", "wTC")
+	t.Setenv("HERDR_TAB_ID", "wTC:t6")
 	t.Setenv("HERDR_PANE_ID", "wTC:p2P")
 	t.Setenv("HERDR_AGENT_NAME", "worker_1")
 	result := Notify(context.Background(), inboxConfig(config.Inbox{URL: baseURL}), Message{Body: "ready", Type: "info"}, &strings.Builder{})
@@ -164,12 +166,13 @@ func TestInboxHerdrOriginCapture(t *testing.T) {
 		t.Fatalf("herdr capture failed: %+v", result)
 	}
 	herdr, _ := requests()[0].payload["herdr"].(map[string]any)
-	if herdr["machine"] != "local" || herdr["workspace_id"] != "wTC" || herdr["pane_id"] != "wTC:p2P" || herdr["agent"] != "worker_1" {
+	if herdr["machine"] != "local" || herdr["workspace_id"] != "wTC" || herdr["tab_id"] != "wTC:t6" || herdr["pane_id"] != "wTC:p2P" || herdr["agent"] != "worker_1" {
 		t.Fatalf("unexpected herdr object: %+v", herdr)
 	}
 
-	// Malformed pane_id/agent are dropped fail-open while keeping valid workspace_id and configured machine.
+	// Malformed tab_id/pane_id/agent are dropped fail-open while keeping valid workspace_id and configured machine.
 	t.Setenv("HERDR_WORKSPACE_ID", "wAB1")
+	t.Setenv("HERDR_TAB_ID", "bad tab id")
 	t.Setenv("HERDR_PANE_ID", "bad pane id")
 	t.Setenv("HERDR_AGENT_NAME", "bad agent/name")
 	result = Notify(context.Background(), inboxConfig(config.Inbox{URL: baseURL, Machine: "work-a"}), Message{Body: "ready", Type: "info"}, &strings.Builder{})
@@ -179,6 +182,9 @@ func TestInboxHerdrOriginCapture(t *testing.T) {
 	herdr, _ = requests()[1].payload["herdr"].(map[string]any)
 	if herdr["machine"] != "work-a" || herdr["workspace_id"] != "wAB1" {
 		t.Fatalf("unexpected filtered herdr: %+v", herdr)
+	}
+	if _, hasTab := herdr["tab_id"]; hasTab {
+		t.Fatalf("malformed tab_id was not dropped: %+v", herdr)
 	}
 	if _, hasPane := herdr["pane_id"]; hasPane {
 		t.Fatalf("malformed pane_id was not dropped: %+v", herdr)

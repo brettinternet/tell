@@ -110,6 +110,7 @@ func NewRootCommand(build config.BuildOpts, out, errOut io.Writer) *urfave.Comma
 					&urfave.BoolFlag{Name: "local", Aliases: []string{"l"}, Usage: "Create personal .git/tell.yaml for this repository and its worktrees instead"},
 				}, Action: initialize},
 			pushoverCommand(),
+			openCommand(),
 			{Name: "mcp", Usage: "Serve notify, send, and doctor as MCP tools over stdio", Action: mcpCommand(build.Version)},
 			// D-Bus activation runs this when a Linux desktop notification is clicked.
 			{Name: "desktop-click", Hidden: true, Action: func(ctx context.Context, _ *urfave.Command) error {

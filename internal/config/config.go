@@ -82,6 +82,7 @@ type Config struct {
 	Send     Send              `json:"send"`
 	MCP      MCP               `json:"mcp"`
 	Listen   Listen            `json:"listen"`
+	Open     Open              `json:"open"`
 	Sources  []string          `json:"sources"`
 	Origins  map[string]string `json:"origins"`
 }
@@ -138,7 +139,7 @@ func Load(input Input) (Config, error) {
 	// against configured defaults rather than those one-shot selectors.
 	listenerCfg := cfg
 	for key, value := range input.Overrides {
-		if key == "secrets.policy" || key == "notify.command" || key == "notify.desktop.on_click" || key == "listen" || strings.HasPrefix(key, "listen.") {
+		if key == "secrets.policy" || key == "notify.command" || key == "notify.desktop.on_click" || key == "listen" || strings.HasPrefix(key, "listen.") || key == "open" || strings.HasPrefix(key, "open.") {
 			return Config{}, fmt.Errorf("%s is settable only in personal config files", key)
 		}
 		if err := cfg.apply(key, value.Text, input.CWD, value.Source); err != nil {
@@ -235,6 +236,15 @@ func (cfg Config) Values() map[string]string {
 		"listen.pushover.callback_secret_env": cfg.PushoverCallbackSecretEnv(),
 		"listen.http.addr":                    cfg.HTTPAddr(),
 		"listen.routes":                       strconv.Itoa(len(cfg.Listen.Routes)),
+		"open.default_browser":                cfg.Open.DefaultBrowser,
+		"open.default_user_data_dir":          cfg.Open.DefaultUserDataDir,
+		"open.default_profile":                cfg.Open.DefaultProfile,
+		"open.herdr.app":                      cfg.Open.Herdr.App,
+		"open.herdr.focus_host":               cfg.Open.Herdr.FocusHost,
+		"open.herdr.session":                  cfg.Open.Herdr.Session,
+		"open.herdr.machines":                 strings.Join(cfg.Open.Herdr.Machines, ","),
+		"open.slack_teams":                    strconv.Itoa(len(cfg.Open.SlackTeams)),
+		"open.rules":                          strconv.Itoa(len(cfg.Open.Rules)),
 	}
 	for _, level := range NotifyLevels {
 		if level == "normal" {
@@ -398,6 +408,33 @@ func (cfg *Config) apply(key, value, base, source string) error {
 			return errors.New("mcp.agent_targets must be true or false")
 		}
 		cfg.MCP.AgentTargets = targets
+	case "open.default_browser":
+		if err := validateOpenBrowser(value, key); err != nil {
+			return err
+		}
+		cfg.Open.DefaultBrowser = value
+	case "open.default_user_data_dir":
+		if err := validateOpenFlagValue(value, key); err != nil {
+			return err
+		}
+		cfg.Open.DefaultUserDataDir = value
+	case "open.default_profile":
+		if err := validateOpenFlagValue(value, key); err != nil {
+			return err
+		}
+		cfg.Open.DefaultProfile = value
+	case "open.herdr.app":
+		if !bundleIDPattern.MatchString(value) {
+			return errors.New("open.herdr.app must be a macOS bundle identifier")
+		}
+		cfg.Open.Herdr.App = value
+	case "open.herdr.focus_host":
+		if err := validateHostname(value, false); err != nil {
+			return fmt.Errorf("open.herdr.focus_host: %w", err)
+		}
+		cfg.Open.Herdr.FocusHost = strings.ToLower(strings.TrimSpace(value))
+	case "open.herdr.session":
+		cfg.Open.Herdr.Session = value
 	default:
 		return fmt.Errorf("unknown setting %q", key)
 	}
@@ -491,6 +528,26 @@ func (cfg *Config) applyFile(path string, optional, shared bool) error {
 			cfg.Origins[value.key] = path
 			continue
 		}
+		if value.key == "open.slack_teams" {
+			if cfg.Open.SlackTeams == nil {
+				cfg.Open.SlackTeams = map[string]string{}
+			}
+			for ws, teamID := range value.slackTeams {
+				cfg.Open.SlackTeams[ws] = teamID
+			}
+			cfg.Origins[value.key] = path
+			continue
+		}
+		if value.key == "open.herdr.machines" {
+			cfg.Open.Herdr.Machines = append([]string{}, value.strings...)
+			cfg.Origins[value.key] = path
+			continue
+		}
+		if value.key == "open.rules" {
+			cfg.Open.Rules = append([]OpenRule{}, value.openRules...)
+			cfg.Origins[value.key] = path
+			continue
+		}
 		if err := cfg.apply(value.key, value.text, filepath.Dir(path), path); err != nil {
 			return fmt.Errorf("config %s:%d: %w", path, value.line, err)
 		}
@@ -511,6 +568,9 @@ var sharedAllowedKeys = map[string]bool{
 func sharedKeyError(path string, value fileValue) error {
 	if strings.HasPrefix(value.key, "listen") {
 		return fmt.Errorf("config %s:%d: listen is personal configuration; use user config, .git/tell.yaml, or --config", path, value.line)
+	}
+	if strings.HasPrefix(value.key, "open") {
+		return fmt.Errorf("config %s:%d: open is personal configuration; use user config, .git/tell.yaml, or --config", path, value.line)
 	}
 	switch value.key {
 	case "secrets.policy", "notify.command", "notify.desktop.on_click":

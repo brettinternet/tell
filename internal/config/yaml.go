@@ -16,14 +16,16 @@ import (
 )
 
 type fileValue struct {
-	key, text string
-	argv      []string
-	routes    []Route
-	steps     []NotifyStep
-	strings   []string
-	repoIDs   []int64
-	levels    map[string]NotifyLevel
-	line      int
+	key, text  string
+	argv       []string
+	routes     []Route
+	steps      []NotifyStep
+	strings    []string
+	repoIDs    []int64
+	levels     map[string]NotifyLevel
+	slackTeams map[string]string
+	openRules  []OpenRule
+	line       int
 }
 
 // parse validates the entire layer before applying it, even when higher layers
@@ -66,6 +68,9 @@ const (
 	fieldArgv
 	fieldString
 	fieldBool
+	fieldOpenSlackTeams
+	fieldOpenMachines
+	fieldOpenRules
 )
 
 // fields is the file schema: every accepted dotted key and how it parses.
@@ -76,6 +81,10 @@ var fields = map[string]fieldKind{
 	"listen.slack.app_token_env": fieldString, "listen.github.secret_env": fieldString, "listen.pushover.callback_secret_env": fieldString, "listen.http.addr": fieldString,
 	"notify": fieldMapping, "notify.desktop": fieldMapping, "apprise": fieldMapping, "shoutrrr": fieldMapping, "imessage": fieldMapping,
 	"pushover": fieldMapping, "inbox": fieldMapping, "herdr": fieldMapping, "send": fieldMapping, "secrets": fieldMapping, "mcp": fieldMapping,
+	"open": fieldMapping, "open.herdr": fieldMapping,
+	"open.default_browser": fieldString, "open.default_user_data_dir": fieldString, "open.default_profile": fieldString,
+	"open.slack_teams": fieldOpenSlackTeams, "open.rules": fieldOpenRules,
+	"open.herdr.app": fieldString, "open.herdr.focus_host": fieldString, "open.herdr.session": fieldString, "open.herdr.machines": fieldOpenMachines,
 	"notify.via": fieldNotifyVia, "notify.levels": fieldNotifyLevels, "notify.fallback_on": fieldFallbackOn, "notify.fallback_notice": fieldString,
 	"notify.command": fieldArgv, "notify.desktop.on_click": fieldArgv,
 	"secrets.policy": fieldString, "timeout": fieldString,
@@ -196,6 +205,24 @@ func parseMapping(node *yaml.Node, prefix string, values *[]fileValue) error {
 				return fmt.Errorf("line %d: %s must be a boolean", value.Line, name)
 			}
 			*values = append(*values, fileValue{key: name, text: value.Value, line: value.Line})
+		case fieldOpenSlackTeams:
+			teams, err := parseOpenSlackTeams(value)
+			if err != nil {
+				return err
+			}
+			*values = append(*values, fileValue{key: name, slackTeams: teams, line: value.Line})
+		case fieldOpenMachines:
+			machines, err := parseOpenMachines(value)
+			if err != nil {
+				return err
+			}
+			*values = append(*values, fileValue{key: name, strings: machines, line: value.Line})
+		case fieldOpenRules:
+			rules, err := parseOpenRules(value)
+			if err != nil {
+				return err
+			}
+			*values = append(*values, fileValue{key: name, openRules: rules, line: value.Line})
 		default:
 			suggestion := ""
 			if closest := Closest(key.Value, fieldsUnder(prefix)...); closest != "" {

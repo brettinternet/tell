@@ -33,6 +33,7 @@ const (
 
 var (
 	inboxWorkspacePattern  = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}$`)
+	inboxTabPattern        = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}:t[A-Za-z0-9]{1,16}$`)
 	inboxPanePattern       = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}:p[A-Za-z0-9]{1,16}$`)
 	inboxIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
@@ -41,6 +42,7 @@ type inboxHerdrContext struct {
 	Machine     string `json:"machine,omitempty"`
 	Agent       string `json:"agent,omitempty"`
 	PaneID      string `json:"pane_id,omitempty"`
+	TabID       string `json:"tab_id,omitempty"`
 	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
@@ -283,6 +285,10 @@ func captureInboxHerdr(getenv func(string) string, configuredMachine string) *in
 	if !inboxWorkspacePattern.MatchString(workspace) {
 		workspace = ""
 	}
+	tab := strings.TrimSpace(getenv("HERDR_TAB_ID"))
+	if !inboxTabPattern.MatchString(tab) {
+		tab = ""
+	}
 	pane := strings.TrimSpace(getenv("HERDR_PANE_ID"))
 	if !inboxPanePattern.MatchString(pane) {
 		pane = ""
@@ -291,7 +297,7 @@ func captureInboxHerdr(getenv func(string) string, configuredMachine string) *in
 	if !inboxIdentifierPattern.MatchString(agent) {
 		agent = ""
 	}
-	if workspace == "" && pane == "" && agent == "" {
+	if workspace == "" && tab == "" && pane == "" && agent == "" {
 		return nil
 	}
 	machine := strings.TrimSpace(configuredMachine)
@@ -302,6 +308,7 @@ func captureInboxHerdr(getenv func(string) string, configuredMachine string) *in
 		Machine:     machine,
 		Agent:       agent,
 		PaneID:      pane,
+		TabID:       tab,
 		WorkspaceID: workspace,
 	}
 }

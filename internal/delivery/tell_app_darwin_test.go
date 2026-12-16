@@ -141,6 +141,33 @@ do {
         fail("auth fallback did not fire when no click was received")
     }
 }
+
+// 5. URL open delegates to tell open -- <url> and suppresses auth fallback.
+do {
+    let helper = Helper()
+    var fallbackFired = false
+    helper.markURLReceived()
+    helper.scheduleAuthFallback(after: 0.05) {
+        fallbackFired = true
+    }
+    let urlOut = outPath + ".url"
+    let fakeTell = outPath + ".fake-tell"
+    let fakeScript = "#!/bin/sh\nprintf '%s|%s|%s' \"$1\" \"$2\" \"$3\" > \"\(urlOut)\"\n"
+    try! fakeScript.write(toFile: fakeTell, atomically: true, encoding: .utf8)
+    try! FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeTell)
+    let ok = helper.handleOpenURLs([URL(string: "tell://herdr?workspace=w1A&tab=w1A:t2")!], tellPath: fakeTell)
+    if !ok {
+        fail("handleOpenURLs returned false")
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+    if fallbackFired {
+        fail("auth fallback fired after URL open")
+    }
+    guard let got = try? String(contentsOfFile: urlOut, encoding: .utf8),
+          got == "open|--|tell://herdr?workspace=w1A&tab=w1A:t2" else {
+        fail("unexpected fake tell argv output")
+    }
+}
 `
 	if err := os.WriteFile(driverSwift, []byte(driver), 0o600); err != nil {
 		t.Fatalf("write driver.swift: %v", err)
