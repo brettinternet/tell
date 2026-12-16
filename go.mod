@@ -7,7 +7,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/mattn/go-isatty v0.0.24
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/nicholas-fedor/shoutrrr v0.25.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/rrethy/ahocorasick v1.0.0
