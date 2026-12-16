@@ -4,10 +4,12 @@
 package open
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -49,8 +51,9 @@ type Plan struct {
 	Commands []Command `json:"commands"`
 
 	// Internal Herdr metadata used by Execute to resolve a tab ID when only a
-	// pane ID was supplied.
+	// pane ID was supplied and focus the exact pane.
 	herdrBin       string
+	herdrMachine   string
 	herdrPrefix    []string
 	herdrWorkspace string
 	herdrTab       string
@@ -205,12 +208,12 @@ func resolveHerdr(cfg config.OpenHerdr, defaultHerdrSession string, u *url.URL, 
 	}
 
 	app := firstNonEmpty(cfg.App, defaultHerdrApp)
-	commands := buildHerdrCommands(herdrBin, prefix, workspace, tab, app, platform)
+	commands := buildHerdrCommands(herdrBin, prefix, workspace, tab, pane, machine, app, platform)
 	target := workspace
-	if tab != "" {
-		target = tab
-	} else if pane != "" {
+	if pane != "" {
 		target = pane
+	} else if tab != "" {
+		target = tab
 	}
 	if machine != "" && machine != "local" {
 		target = machine + ":" + target
@@ -221,6 +224,7 @@ func resolveHerdr(cfg config.OpenHerdr, defaultHerdrSession string, u *url.URL, 
 		Target:         target,
 		Commands:       commands,
 		herdrBin:       herdrBin,
+		herdrMachine:   machine,
 		herdrPrefix:    prefix,
 		herdrWorkspace: workspace,
 		herdrTab:       tab,
@@ -230,7 +234,7 @@ func resolveHerdr(cfg config.OpenHerdr, defaultHerdrSession string, u *url.URL, 
 	}, nil
 }
 
-func buildHerdrCommands(herdrBin string, prefix []string, workspace, tab, app, platform string) []Command {
+func buildHerdrCommands(herdrBin string, prefix []string, workspace, tab, pane, machine, app, platform string) []Command {
 	var commands []Command
 	if workspace != "" {
 		argv := append([]string{herdrBin}, prefix...)
@@ -240,6 +244,11 @@ func buildHerdrCommands(herdrBin string, prefix []string, workspace, tab, app, p
 	if tab != "" {
 		argv := append([]string{herdrBin}, prefix...)
 		argv = append(argv, "tab", "focus", tab)
+		commands = append(commands, Command{Argv: argv})
+	}
+	if pane != "" && machine != "" && machine != "local" {
+		argv := append([]string{herdrBin}, prefix...)
+		argv = append(argv, "agent", "focus", pane)
 		commands = append(commands, Command{Argv: argv})
 	}
 	if platform == "darwin" && app != "" {
@@ -456,16 +465,21 @@ func Execute(ctx context.Context, timeout time.Duration, cfg config.Open, defaul
 	if plan.Kind == "herdr" && plan.herdrTab == "" && plan.herdrPane != "" {
 		if resolvedTab := lookupPaneTab(ctx, plan.herdrBin, plan.herdrPrefix, plan.herdrPane, plan.herdrWorkspace); resolvedTab != "" {
 			plan.herdrTab = resolvedTab
-			plan.Commands = buildHerdrCommands(plan.herdrBin, plan.herdrPrefix, plan.herdrWorkspace, resolvedTab, plan.herdrApp, plan.platform)
+			plan.Commands = buildHerdrCommands(plan.herdrBin, plan.herdrPrefix, plan.herdrWorkspace, resolvedTab, plan.herdrPane, plan.herdrMachine, plan.herdrApp, plan.platform)
 		}
 	}
 	for _, command := range plan.Commands {
 		if len(command.Argv) == 0 {
 			continue
 		}
+		isBestEffortRemoteAgentFocus := plan.Kind == "herdr" && len(command.Argv) >= 3 &&
+			command.Argv[len(command.Argv)-3] == "agent" && command.Argv[len(command.Argv)-2] == "focus"
 		cmd := exec.CommandContext(ctx, command.Argv[0], command.Argv[1:]...)
 		cmd.Stdin = nil
 		if out, err := cmd.CombinedOutput(); err != nil {
+			if isBestEffortRemoteAgentFocus {
+				continue
+			}
 			msg := strings.TrimSpace(string(out))
 			if msg != "" && len(msg) <= 200 {
 				return plan, fmt.Errorf("%s failed: %s", filepath.Base(command.Argv[0]), msg)
@@ -473,7 +487,79 @@ func Execute(ctx context.Context, timeout time.Duration, cfg config.Open, defaul
 			return plan, fmt.Errorf("%s failed: %w", filepath.Base(command.Argv[0]), err)
 		}
 	}
+	if plan.Kind == "herdr" && plan.herdrPane != "" && (plan.herdrMachine == "" || plan.herdrMachine == "local") {
+		if !focusLocalHerdrPane(ctx, plan.herdrPane) {
+			// Fall back to `herdr agent focus <pane>` if the socket path wasn't reachable.
+			argv := append([]string{}, plan.herdrPrefix...)
+			argv = append(argv, "agent", "focus", plan.herdrPane)
+			_ = exec.CommandContext(ctx, plan.herdrBin, argv...).Run()
+		}
+		if plan.platform == "darwin" && plan.herdrApp != "" {
+			_ = exec.CommandContext(ctx, "/usr/bin/open", "-b", plan.herdrApp).Run()
+		}
+	}
 	return plan, nil
+}
+
+func herdrSocketPath() string {
+	if env := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")); env != "" {
+		return env
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "herdr", "herdr.sock")
+}
+
+// focusLocalHerdrPane sends a `pane.focus` RPC over the local Herdr Unix socket
+// so any pane (agent or shell) receives focus directly by ID.
+func focusLocalHerdrPane(ctx context.Context, paneID string) bool {
+	sock := herdrSocketPath()
+	if sock == "" {
+		return false
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(callCtx, "unix", sock)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	if deadline, ok := callCtx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	req, err := json.Marshal(struct {
+		ID     string `json:"id"`
+		Method string `json:"method"`
+		Params struct {
+			PaneID string `json:"pane_id"`
+		} `json:"params"`
+	}{
+		ID:     "tell:pane:focus",
+		Method: "pane.focus",
+		Params: struct {
+			PaneID string `json:"pane_id"`
+		}{PaneID: paneID},
+	})
+	if err != nil {
+		return false
+	}
+	if _, err := conn.Write(append(req, '\n')); err != nil {
+		return false
+	}
+	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	if err != nil {
+		return false
+	}
+	var resp struct {
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return false
+	}
+	return resp.Error == nil
 }
 
 func lookupPaneTab(ctx context.Context, herdrBin string, prefix []string, paneID, workspaceID string) string {

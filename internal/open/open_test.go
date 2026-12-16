@@ -1,7 +1,9 @@
 package open
 
 import (
+	"bufio"
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -51,6 +53,7 @@ func TestResolveHerdrFocus(t *testing.T) {
 		}
 		want := []Command{
 			{Argv: []string{"/opt/homebrew/bin/herdr", "--machine", "dev-a", "workspace", "focus", "w2B"}},
+			{Argv: []string{"/opt/homebrew/bin/herdr", "--machine", "dev-a", "agent", "focus", "w2B:p9"}},
 			{Argv: []string{"/usr/bin/open", "-b", "com.mitchellh.ghostty"}},
 		}
 		if !reflect.DeepEqual(plan.Commands, want) {
@@ -196,7 +199,7 @@ func TestResolveBrowserRules(t *testing.T) {
 	})
 }
 
-func TestExecuteHerdrPaneResolvesTab(t *testing.T) {
+func TestExecuteHerdrPaneResolvesTabAndFocusesSocket(t *testing.T) {
 	tmp := t.TempDir()
 	logPath := filepath.Join(tmp, "herdr.log")
 	fakeHerdr := filepath.Join(tmp, "herdr")
@@ -210,6 +213,26 @@ fi
 		t.Fatal(err)
 	}
 	t.Setenv("HERDR_BIN_PATH", fakeHerdr)
+
+	sockPath := filepath.Join(tmp, "herdr.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	t.Setenv("HERDR_SOCKET_PATH", sockPath)
+
+	gotReq := make(chan string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		gotReq <- strings.TrimSpace(line)
+		_, _ = conn.Write([]byte(`{"id":"tell:pane:focus","result":{"type":"pane_info"}}` + "\n"))
+	}()
 
 	plan, err := Execute(context.Background(), 5*time.Second, config.Open{}, "", "tell://herdr?pane=w1A:p7", "linux")
 	if err != nil {
@@ -226,5 +249,13 @@ fi
 	want := "pane get w1A:p7\nworkspace focus w1A\ntab focus w1A:t4"
 	if got != want {
 		t.Fatalf("fake herdr invocations:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+	select {
+	case req := <-gotReq:
+		if !strings.Contains(req, `"method":"pane.focus"`) || !strings.Contains(req, `"pane_id":"w1A:p7"`) {
+			t.Fatalf("unexpected socket request: %s", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for pane.focus socket request")
 	}
 }
