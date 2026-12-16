@@ -74,7 +74,7 @@ func renderAction(ctx context.Context, cfg config.Config, route config.Route, ev
 			}
 			rendered.cfg.Origins["apprise.tag"] = "flag:listen-action"
 		}
-		rendered.notify = deliverypkg.Message{Title: title, Body: message, Type: kind}
+		rendered.notify = deliverypkg.Message{Title: title, TitleExplicit: action.TitleSet && title != "", Body: message, Type: kind}
 	case route.Send != nil:
 		action := route.Send
 		message, reason := renderTemplate(ctx, action.Message, action.MessageParts, event, &used, values)

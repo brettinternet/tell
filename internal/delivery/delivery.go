@@ -76,10 +76,13 @@ func (r *Result) ExitCode() int {
 }
 
 // Message is the text every route receives. URL is a validated link that each
-// route renders its own way. PushoverTag and PushoverCallback are per-call
+// route renders its own way. Level records caller urgency (low, normal, high,
+// or critical); TitleExplicit distinguishes a caller-supplied title from the
+// default project basename. PushoverTag and PushoverCallback are per-call
 // emergency options, not message text; only Pushover uses them.
 type Message struct {
-	Title, Body, Type, URL        string
+	Title, Body, Type, URL, Level string
+	TitleExplicit                 bool
 	PushoverTag, PushoverCallback string
 }
 
@@ -185,6 +188,7 @@ func Notify(ctx context.Context, cfg config.Config, message Message, stderr io.W
 		prepared := basePrepared
 		if i > 0 && cfg.Notify.FallbackNotice == "title" {
 			prepared.Title = truncateUTF8("Fallback from "+firstLabel+" ("+firstReason+"): "+prepared.Title, titleLimit)
+			prepared.TitleExplicit = true
 		}
 		var wait time.Duration
 		if step.Via == "alert" {
@@ -222,6 +226,9 @@ func notifyStepConfig(cfg config.Config, step config.NotifyStep) config.Config {
 	if step.Via == "herdr" {
 		cfg.Herdr.Session = step.Session
 	}
+	if step.Via == "inbox" {
+		cfg.Inbox = step.Inbox
+	}
 	return cfg
 }
 
@@ -251,7 +258,7 @@ func notifyStep(ctx context.Context, cfg config.Config, step config.NotifyStep, 
 		return NewResult(route, "not_sent", reason, "notification route did not start")
 	}
 	url := message.URL
-	if route != "pushover" && route != "desktop" {
+	if route != "pushover" && route != "desktop" && route != "inbox" {
 		message = message.linked()
 	}
 	switch route {
@@ -283,6 +290,8 @@ func notifyStep(ctx context.Context, cfg config.Config, step config.NotifyStep, 
 		return notifyIMessage(ctx, timeout, step.To, message, runtime.GOOS)
 	case "pushover":
 		return notifyPushover(ctx, timeout, step.Pushover, message)
+	case "inbox":
+		return notifyInbox(ctx, timeout, step.Inbox, cfg.Project, message)
 	case "herdr":
 		return notifyHerdr(ctx, timeout, cfg.Herdr.Session, message)
 	case "desktop":

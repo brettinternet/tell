@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -750,4 +752,48 @@ func TestDesktopNotify(t *testing.T) {
 		reason = "unsupported_platform"
 	}
 	assertResult(t, code, out, errOut, "desktop", "not_sent", reason)
+}
+
+func TestNotifyAndRunInbox(t *testing.T) {
+	environment(t)
+	var payloads []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/events" || r.Header.Get("Authorization") != "Bearer cli-inbox-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		payloads = append(payloads, body)
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":true,"event_id":"evt_cli"}`))
+	}))
+	defer server.Close()
+
+	t.Setenv("CLI_INBOX_TOKEN", "cli-inbox-secret")
+	t.Setenv("HERDR_WORKSPACE_ID", "wTC")
+	t.Setenv("HERDR_PANE_ID", "wTC:pP")
+	t.Setenv("HERDR_AGENT_NAME", "")
+	writeUserConfig(t, "notify: {via: inbox}\ninbox: {url: "+server.URL+", token_env: CLI_INBOX_TOKEN, machine: baja}\n")
+
+	code, out, errOut := run("--json", "notify", "--level", "high", "--type", "warning", "--url", "https://example.com/ci/1", "Build warning")
+	assertResult(t, code, out, errOut, "inbox", "accepted", "")
+	if len(payloads) != 1 || payloads[0]["summary"] != "Build warning" || payloads[0]["urgency"] != "high" || payloads[0]["kind"] != "alert" {
+		t.Fatalf("notify payload = %+v", payloads)
+	}
+	if details, _ := payloads[0]["details"].(string); !strings.Contains(details, "https://example.com/ci/1") {
+		t.Fatalf("notify details missing url: %q", details)
+	}
+	if herdr, _ := payloads[0]["herdr"].(map[string]any); herdr["machine"] != "baja" || herdr["workspace_id"] != "wTC" || herdr["pane_id"] != "wTC:pP" {
+		t.Fatalf("notify herdr = %+v", herdr)
+	}
+
+	code, out, errOut = run("run", "--level", "low", "--", "sh", "-c", "exit 0")
+	if code != 0 || errOut != "" || len(payloads) != 2 {
+		t.Fatalf("run inbox: code=%d out=%q err=%q payloads=%d", code, out, errOut, len(payloads))
+	}
+	if payloads[1]["kind"] != "completed" || payloads[1]["urgency"] != "low" {
+		t.Fatalf("run payload = %+v", payloads[1])
+	}
 }

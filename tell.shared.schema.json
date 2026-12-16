@@ -12,6 +12,7 @@
         "apprise": { "properties": { "config": false } },
         "shoutrrr": { "properties": { "urls_env": false } },
         "pushover": false,
+        "inbox": false,
         "imessage": { "properties": { "to": false } },
         "herdr": { "properties": { "session": false } },
         "send": { "properties": { "via": false, "to": false, "from": false } },

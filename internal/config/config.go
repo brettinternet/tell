@@ -78,6 +78,7 @@ type Config struct {
 	Shoutrrr Shoutrrr          `json:"shoutrrr"`
 	IMessage IMessage          `json:"imessage"`
 	Pushover Pushover          `json:"pushover"`
+	Inbox    Inbox             `json:"inbox"`
 	Send     Send              `json:"send"`
 	MCP      MCP               `json:"mcp"`
 	Listen   Listen            `json:"listen"`
@@ -223,7 +224,10 @@ func (cfg Config) Values() map[string]string {
 		"pushover.token_env": cfg.Pushover.TokenEnv, "pushover.user_env": cfg.Pushover.UserEnv,
 		"pushover.priority": cfg.Pushover.Priority, "pushover.retry": cfg.Pushover.Retry,
 		"pushover.expire": cfg.Pushover.Expire, "pushover.device": cfg.Pushover.Device,
-		"send.via": cfg.Send.Via, "send.to": cfg.Send.To, "send.from": cfg.Send.From, "secrets.policy": cfg.Secrets.Policy,
+		"inbox.url": cfg.Inbox.URL, "inbox.url_env": cfg.Inbox.URLEnv,
+		"inbox.token_env": cfg.Inbox.TokenEnv, "inbox.machine": cfg.Inbox.Machine,
+		"inbox.urgency": cfg.Inbox.Urgency,
+		"send.via":      cfg.Send.Via, "send.to": cfg.Send.To, "send.from": cfg.Send.From, "secrets.policy": cfg.Secrets.Policy,
 		"mcp.agent_targets":                   fmt.Sprint(cfg.MCP.AgentTargets),
 		"listen.slack.app_token_env":          cfg.SlackTokenEnv(),
 		"listen.github.secret_env":            cfg.GitHubSecretEnv(),
@@ -317,7 +321,7 @@ func (cfg *Config) apply(key, value, base, source string) error {
 		cfg.Timeout = value
 	case "notify.via":
 		switch value {
-		case "stderr", "desktop", "alert", "apprise", "shoutrrr", "imessage", "pushover", "herdr", "command":
+		case "stderr", "desktop", "alert", "apprise", "shoutrrr", "imessage", "pushover", "inbox", "herdr", "command":
 			cfg.Notify.Via = value
 			cfg.Notify.Steps = nil
 			// A single route replaces any lower cascade with its fallback settings,
@@ -334,7 +338,7 @@ func (cfg *Config) apply(key, value, base, source string) error {
 				}
 			}
 		default:
-			return errors.New("notify.via must be stderr, desktop, alert, apprise, shoutrrr, imessage, pushover, herdr, command, or an ordered route list" + DidYouMean(value, notifyRoutes...))
+			return errors.New("notify.via must be stderr, desktop, alert, apprise, shoutrrr, imessage, pushover, inbox, herdr, command, or an ordered route list" + DidYouMean(value, notifyRoutes...))
 		}
 	case "notify.fallback_notice":
 		if value != "none" && value != "title" {
@@ -368,6 +372,10 @@ func (cfg *Config) apply(key, value, base, source string) error {
 		cfg.IMessage.To = value
 	case "pushover.token_env", "pushover.user_env", "pushover.priority", "pushover.retry", "pushover.expire", "pushover.device":
 		if err := applyPushoverOption(&cfg.Pushover, strings.TrimPrefix(key, "pushover."), value); err != nil {
+			return err
+		}
+	case "inbox.url", "inbox.url_env", "inbox.token_env", "inbox.machine", "inbox.urgency":
+		if err := applyInboxOption(&cfg.Inbox, strings.TrimPrefix(key, "inbox."), value); err != nil {
 			return err
 		}
 	case "herdr.session":

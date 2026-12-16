@@ -93,6 +93,7 @@ type NotifyStep struct {
 	To      string `json:"to,omitempty"`
 	Wait    string `json:"wait,omitempty"`
 	Pushover
+	Inbox Inbox `json:"-"`
 }
 
 // DefaultAlertWait is how long an alert step waits for acknowledgement.
@@ -206,7 +207,11 @@ func (s *NotifyStep) UnmarshalJSON(data []byte) error {
 		}
 		s.Config, s.Tag, s.Format = values["config"], values["tag"], values["format"]
 		s.UrlsEnv, s.Session, s.To, s.Wait = values["urls_env"], values["session"], values["to"], values["wait"]
-		s.Pushover = Pushover{TokenEnv: values["token_env"], UserEnv: values["user_env"], Priority: values["priority"], Retry: values["retry"], Expire: values["expire"], Device: values["device"]}
+		if route == "inbox" {
+			s.Inbox = Inbox{URL: values["url"], URLEnv: values["url_env"], TokenEnv: values["token_env"], Machine: values["machine"], Urgency: values["urgency"]}
+		} else {
+			s.Pushover = Pushover{TokenEnv: values["token_env"], UserEnv: values["user_env"], Priority: values["priority"], Retry: values["retry"], Expire: values["expire"], Device: values["device"]}
+		}
 	}
 	return nil
 }
@@ -234,9 +239,17 @@ func (s NotifyStep) MarshalJSON() ([]byte, error) {
 	if s.Wait != "" {
 		options["wait"] = s.Wait
 	}
-	for key, value := range map[string]string{"token_env": s.TokenEnv, "user_env": s.UserEnv, "priority": s.Priority, "retry": s.Retry, "expire": s.Expire, "device": s.Device} {
-		if value != "" {
-			options[key] = value
+	if s.Via == "inbox" {
+		for key, value := range map[string]string{"url": s.Inbox.URL, "url_env": s.Inbox.URLEnv, "token_env": s.Inbox.TokenEnv, "machine": s.Inbox.Machine, "urgency": s.Inbox.Urgency} {
+			if value != "" {
+				options[key] = value
+			}
+		}
+	} else {
+		for key, value := range map[string]string{"token_env": s.TokenEnv, "user_env": s.UserEnv, "priority": s.Priority, "retry": s.Retry, "expire": s.Expire, "device": s.Device} {
+			if value != "" {
+				options[key] = value
+			}
 		}
 	}
 	if len(options) == 0 {
@@ -246,6 +259,9 @@ func (s NotifyStep) MarshalJSON() ([]byte, error) {
 }
 
 func validateNotify(cfg Config, requireCommands bool) error {
+	if cfg.Inbox.URL != "" && cfg.Inbox.URLEnv != "" {
+		return errors.New("inbox.url and inbox.url_env cannot be used together")
+	}
 	if !cfg.Notify.cascades() && (cfg.Notify.FallbackOnSet || cfg.Notify.NoticeSet) {
 		return errors.New("notify.fallback_on and notify.fallback_notice require a list notify.via or notify.levels value")
 	}
@@ -275,6 +291,9 @@ func validateNotifyRoute(cfg Config, requireCommands bool) error {
 		}
 		if requireCommands && cfg.Notify.Via == "pushover" {
 			return cfg.Pushover.validate()
+		}
+		if requireCommands && cfg.Notify.Via == "inbox" {
+			return cfg.Inbox.validate()
 		}
 		return nil
 	}
@@ -306,6 +325,11 @@ func validateNotifyRoute(cfg Config, requireCommands bool) error {
 		}
 		if requireCommands && step.Via == "pushover" {
 			if err := step.Pushover.validate(); err != nil {
+				return err
+			}
+		}
+		if requireCommands && step.Via == "inbox" {
+			if err := step.Inbox.validate(); err != nil {
 				return err
 			}
 		}
@@ -353,6 +377,9 @@ func EffectiveNotifySteps(cfg Config) ([]NotifyStep, error) {
 			}
 			step.Pushover = step.Pushover.merge(cfg.Pushover)
 		}
+		if step.Via == "inbox" {
+			step.Inbox = step.Inbox.merge(cfg.Inbox)
+		}
 	}
 	return steps, nil
 }
@@ -375,6 +402,13 @@ func NotifyStepLabel(step NotifyStep) string {
 	case "shoutrrr":
 		if step.UrlsEnv != "" {
 			return "shoutrrr:" + step.UrlsEnv
+		}
+	case "inbox":
+		switch {
+		case step.Inbox.Machine != "":
+			return "inbox:" + step.Inbox.Machine
+		case step.Inbox.URLEnv != "":
+			return "inbox:" + step.Inbox.URLEnv
 		}
 	}
 	return step.Via

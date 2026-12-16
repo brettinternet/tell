@@ -202,3 +202,24 @@ func TestDoctorUnavailableAndTimeout(t *testing.T) {
 		t.Fatalf("%d %s %s", code, out, diagnostics)
 	}
 }
+
+func TestDoctorInboxOffline(t *testing.T) {
+	environment(t)
+	writeUserConfig(t, "notify: {via: inbox}\ninbox: {url_env: TELL_TEST_INBOX_URL, token_env: TELL_TEST_INBOX_TOKEN}\n")
+	t.Setenv("TELL_TEST_INBOX_URL", "")
+	t.Setenv("TELL_TEST_INBOX_TOKEN", "")
+	code, out, diag := run("doctor")
+	if code != 1 || diag != "" || !strings.Contains(out, "inbox.url_env") {
+		t.Fatalf("missing url_env: code=%d out=%q diag=%q", code, out, diag)
+	}
+	t.Setenv("TELL_TEST_INBOX_URL", "http://127.0.0.1:8766")
+	code, out, diag = run("doctor")
+	if code != 1 || diag != "" || !strings.Contains(out, "inbox.token_env") {
+		t.Fatalf("missing token_env: code=%d out=%q diag=%q", code, out, diag)
+	}
+	t.Setenv("TELL_TEST_INBOX_TOKEN", "secret-token-value")
+	code, out, diag = run("--json", "doctor")
+	if code != 0 || diag != "" || !strings.Contains(out, `"ready":true`) || strings.Contains(out, "secret-token-value") || strings.Contains(out, "8766") {
+		t.Fatalf("ready inbox doctor: code=%d out=%q diag=%q", code, out, diag)
+	}
+}

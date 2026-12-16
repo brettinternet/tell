@@ -282,7 +282,7 @@ func notifySchema(allowTargets bool) map[string]any {
 		"level":   enumProperty("Optional urgency; personal configuration chooses its routes", "low", "normal", "high", "critical"),
 	}
 	if allowTargets {
-		properties["via"] = enumProperty("Optional configured notification route", "stderr", "desktop", "apprise", "shoutrrr", "pushover", "imessage", "command", "herdr")
+		properties["via"] = enumProperty("Optional configured notification route", "stderr", "desktop", "apprise", "shoutrrr", "pushover", "inbox", "imessage", "command", "herdr")
 		properties["herdr_session"] = objectProperty("Optional Herdr session selector")
 		properties["apprise_tag"] = objectProperty("Optional Apprise tag selector")
 		properties["apprise_config"] = objectProperty("Optional local Apprise config file selector")
@@ -443,8 +443,8 @@ func notifyMessage(args map[string]string, cfg config.Config) (delivery.Message,
 	if strings.TrimSpace(body) == "" {
 		return delivery.Message{}, delivery.NewResult(cfg.Notify.Via, "config", "empty_message", "notification message must not be empty")
 	}
-	title := args["title"]
-	if _, ok := args["title"]; !ok {
+	title, titleExplicit := args["title"]
+	if !titleExplicit {
 		title = filepath.Base(cfg.Project)
 	}
 	kind := args["type"]
@@ -456,7 +456,11 @@ func notifyMessage(args map[string]string, cfg config.Config) (delivery.Message,
 	default:
 		return delivery.Message{}, delivery.NewResult(cfg.Notify.Via, "usage", "invalid_type", "notification type must be info, success, warning, or failure")
 	}
-	return delivery.Message{Title: title, Body: body, Type: kind}, nil
+	level := args["level"]
+	if level == "" {
+		level = "normal"
+	}
+	return delivery.Message{Title: title, TitleExplicit: titleExplicit, Body: body, Type: kind, Level: level}, nil
 }
 
 func deliveryResult(tool string, result *delivery.Result) *protocol.CallToolResult {

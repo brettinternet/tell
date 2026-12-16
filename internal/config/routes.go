@@ -133,9 +133,9 @@ func validateRouteSyntax(routes []Route) error {
 					return errors.New("listen.routes notify via is invalid")
 				}
 				switch route.Notify.Via {
-				case "stderr", "desktop", "apprise", "shoutrrr", "pushover", "imessage", "herdr", "command":
+				case "stderr", "desktop", "apprise", "shoutrrr", "pushover", "inbox", "imessage", "herdr", "command":
 				default:
-					return errors.New("listen.routes notify via must be stderr, desktop, apprise, shoutrrr, pushover, imessage, herdr, or command" + DidYouMean(route.Notify.Via, "stderr", "desktop", "apprise", "shoutrrr", "pushover", "imessage", "herdr", "command"))
+					return errors.New("listen.routes notify via must be stderr, desktop, apprise, shoutrrr, pushover, inbox, imessage, herdr, or command" + DidYouMean(route.Notify.Via, "stderr", "desktop", "apprise", "shoutrrr", "pushover", "inbox", "imessage", "herdr", "command"))
 				}
 			}
 			if route.Notify.HerdrSession != "" && !validTemplateFreeSelector(route.Notify.HerdrSession) {
@@ -229,6 +229,11 @@ func validateRoutes(cfg Config) error {
 		if route.Notify != nil && route.Notify.Via == "pushover" {
 			if err := cfg.Pushover.validate(); err != nil {
 				return fmt.Errorf("listen.routes notify via pushover: %w", err)
+			}
+		}
+		if route.Notify != nil && route.Notify.Via == "inbox" {
+			if err := cfg.Inbox.validate(); err != nil {
+				return fmt.Errorf("listen.routes notify via inbox: %w", err)
 			}
 		}
 		if route.Notify != nil && route.Notify.Via == "" && cfg.Notify.ContainsRoute("alert") {

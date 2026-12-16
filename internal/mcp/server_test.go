@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -527,4 +530,41 @@ func assertNoMessageOrProviderOutput(t *testing.T, result *protocol.CallToolResu
 			t.Fatalf("tool result leaked %q: %s", secret, data)
 		}
 	}
+}
+
+func TestMCPNotifyInboxRouteAndLevel(t *testing.T) {
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &got)
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":true}`))
+	}))
+	defer server.Close()
+
+	t.Setenv("MCP_INBOX_TOKEN", "mcp-inbox-secret")
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "tell.yaml")
+	cfgYAML := "notify: {via: stderr}\ninbox: {url: " + server.URL + ", token_env: MCP_INBOX_TOKEN}\nmcp: {agent_targets: true}\n"
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client, _ := connect(t, tellmcp.NewServer(config.Input{CWD: dir, File: &cfgPath}, "test", &bytes.Buffer{}))
+	res := callTool(t, client, "notify", map[string]any{
+		"message": "MCP inbox body",
+		"via":     "inbox",
+		"level":   "high",
+		"type":    "warning",
+	})
+	assertDelivery(t, res, "inbox", "accepted", "", "")
+	if got["summary"] != "MCP inbox body" || got["urgency"] != "high" || got["kind"] != "alert" {
+		t.Fatalf("unexpected MCP inbox payload: %+v", got)
+	}
+	// MCP must not allow overriding inbox URL or token_env.
+	denied := callTool(t, client, "notify", map[string]any{
+		"message":   "attempt",
+		"via":       "inbox",
+		"inbox_url": "http://evil.example",
+	})
+	assertFailure(t, denied, "usage", "invalid_override")
 }

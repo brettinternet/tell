@@ -262,3 +262,99 @@ notify:
 		t.Fatalf("flag override wiped fallback settings despite level cascade: %+v", cfg.Notify)
 	}
 }
+
+// Inbox config must support single route, levels, cascades, and listen.routes
+// notify actions, enforce url/url_env mutual exclusivity and URL constraints,
+// strip inbox.token_env from ProviderEnv, and avoid leaking URLs in step labels.
+func TestInboxConfigValidationAndProviderEnvStripping(t *testing.T) {
+	input := fixture(t)
+	user := filepath.Join(input.UserConfigDir, "tell", "config.yaml")
+	writeFile(t, user, `notify:
+  via:
+    - inbox
+    - inbox: {url_env: REMOTE_INBOX_URL, token_env: REMOTE_INBOX_TOKEN, machine: work-a, urgency: high}
+    - stderr
+  levels:
+    critical:
+      - inbox: {urgency: high}
+      - stderr
+inbox:
+  url: http://127.0.0.1:8766
+  token_env: LOCAL_INBOX_TOKEN
+  machine: baja
+listen:
+  slack: {app_token_env: SLACK_APP_TOKEN}
+  routes:
+    - name: ping
+      source: slack
+      type: app_mention
+      notify:
+        message: "mention ${id}"
+        via: inbox
+`)
+	cfg, err := config.Load(input)
+	if err != nil {
+		t.Fatalf("valid inbox config failed: %v", err)
+	}
+	steps, err := config.EffectiveNotifySteps(cfg)
+	if err != nil {
+		t.Fatalf("EffectiveNotifySteps: %v", err)
+	}
+	if len(steps) != 3 || steps[0].Inbox.URL != "http://127.0.0.1:8766" || steps[0].Inbox.TokenEnv != "LOCAL_INBOX_TOKEN" || steps[0].Inbox.Machine != "baja" {
+		t.Fatalf("step 0 = %+v", steps[0])
+	}
+	// Step 1 specifies url_env and must NOT inherit top-level url.
+	if steps[1].Inbox.URL != "" || steps[1].Inbox.URLEnv != "REMOTE_INBOX_URL" || steps[1].Inbox.TokenEnv != "REMOTE_INBOX_TOKEN" || steps[1].Inbox.Machine != "work-a" || steps[1].Inbox.Urgency != "high" {
+		t.Fatalf("step 1 = %+v", steps[1])
+	}
+	if got := config.NotifyStepLabel(steps[0]); got != "inbox:baja" {
+		t.Fatalf("label[0] = %q, want inbox:baja", got)
+	}
+	if got := config.NotifyStepLabel(config.NotifyStep{Via: "inbox", Inbox: config.Inbox{URLEnv: "REMOTE_INBOX_URL"}}); got != "inbox:REMOTE_INBOX_URL" {
+		t.Fatalf("url_env label = %q", got)
+	}
+	if got := config.NotifyStepLabel(config.NotifyStep{Via: "inbox", Inbox: config.Inbox{URL: "http://127.0.0.1:8766"}}); strings.Contains(got, "127.0.0.1") || got != "inbox" {
+		t.Fatalf("raw URL leaked into step label: %q", got)
+	}
+
+	// JSON roundtrip for NotifyStep with inbox options.
+	encoded, err := json.Marshal(steps[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded config.NotifyStep
+	if err := json.Unmarshal(encoded, &decoded); err != nil || decoded != steps[1] {
+		t.Fatalf("roundtrip = %+v err=%v, want %+v", decoded, err, steps[1])
+	}
+
+	// ProviderEnv must strip both top-level and step inbox token_env vars.
+	env := cfg.ProviderEnv([]string{"LOCAL_INBOX_TOKEN=secret1", "REMOTE_INBOX_TOKEN=secret2", "KEEP=ok"})
+	if !reflect.DeepEqual(env, []string{"KEEP=ok"}) {
+		t.Fatalf("ProviderEnv did not strip inbox token_env: %v", env)
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"both url and url_env top-level", "notify: {via: inbox}\ninbox: {url: 'http://127.0.0.1:8766', url_env: U, token_env: T}\n", "cannot be used together"},
+		{"both url and url_env in step", "notify: {via: [{inbox: {url: 'http://127.0.0.1:8766', url_env: U, token_env: T}}]}\n", "cannot be used together"},
+		{"missing url", "notify: {via: inbox}\ninbox: {token_env: T}\n", "inbox.url or inbox.url_env"},
+		{"missing token_env", "notify: {via: inbox}\ninbox: {url: 'http://127.0.0.1:8766'}\n", "inbox.token_env"},
+		{"userinfo in url", "notify: {via: inbox}\ninbox: {url: 'http://user@127.0.0.1:8766', token_env: T}\n", "credentials"},
+		{"query in url", "notify: {via: inbox}\ninbox: {url: 'http://127.0.0.1:8766/v1/events?a=1', token_env: T}\n", "query"},
+		{"bad machine", "notify: {via: inbox}\ninbox: {url: 'http://127.0.0.1:8766', token_env: T, machine: 'bad host'}\n", "machine"},
+		{"bad urgency", "notify: {via: inbox}\ninbox: {url: 'http://127.0.0.1:8766', token_env: T, urgency: critical}\n", "urgency"},
+		{"listen route missing inbox config", "listen:\n  slack: {app_token_env: S}\n  routes:\n    - name: r\n      source: slack\n      type: app_mention\n      notify: {message: hi, via: inbox}\n", "listen.routes notify via inbox"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := fixture(t)
+			writeFile(t, filepath.Join(in.UserConfigDir, "tell", "config.yaml"), tc.yaml)
+			_, err := config.Load(in)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

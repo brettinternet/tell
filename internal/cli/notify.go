@@ -59,7 +59,16 @@ func notify(ctx context.Context, cmd *urfave.Command) error {
 	if !cmd.IsSet("title") {
 		title = filepath.Base(cfg.Project)
 	}
-	message := delivery.Message{Title: title, Body: body, Type: kind, URL: cmd.String("url"), PushoverTag: cmd.String("pushover-tag"), PushoverCallback: cmd.String("pushover-callback")}
+	message := delivery.Message{
+		Title:            title,
+		TitleExplicit:    cmd.IsSet("title"),
+		Body:             body,
+		Type:             kind,
+		URL:              cmd.String("url"),
+		Level:            cmd.String("level"),
+		PushoverTag:      cmd.String("pushover-tag"),
+		PushoverCallback: cmd.String("pushover-callback"),
+	}
 	result := delivery.Notify(ctx, cfg, message, cmd.ErrWriter)
 	if result.ExitCode() != 0 {
 		return result

@@ -92,6 +92,19 @@
         "device": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,25}(,[A-Za-z0-9_-]{1,25})*$", "description": "Comma-separated Pushover device names; default all devices." }
       }
     },
+    "inbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Direct Agent Inbox HTTP route (POST /v1/events) with automatic Herdr origin capture. Personal config only, never shared tell.yaml.",
+      "properties": {
+        "url": { "type": "string", "pattern": "^https?://[^\\s@?#]+$", "maxLength": 512, "description": "Agent Inbox base URL or full /v1/events URL (http or https, no credentials, query, or fragment). Mutually exclusive with url_env." },
+        "url_env": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Environment variable name holding the Agent Inbox base URL or full /v1/events URL. Mutually exclusive with url." },
+        "token_env": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Environment variable name holding the Agent Inbox bearer token. Personal config only; never appears in config or diagnostics." },
+        "machine": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Optional machine label attached to herdr origin coordinates when running inside Herdr (default: local)." },
+        "urgency": { "enum": ["low", "normal", "high"], "description": "Optional Agent Inbox urgency override; otherwise derived from --level." }
+      },
+      "not": { "required": ["url", "url_env"] }
+    },
     "imessage": {
       "type": "object",
       "additionalProperties": false,
@@ -226,7 +239,7 @@
                   "message": { "$ref": "#/definitions/templateString", "description": "Message with single-pass ${path} envelope scalar placeholders; $${ escapes a literal opener." },
                   "title": { "type": "string", "description": "Optional title with the same envelope placeholder grammar; empty explicitly suppresses the default project title." },
                   "type": { "enum": ["info", "success", "warning", "failure"], "default": "info" },
-                  "via": { "enum": ["stderr", "desktop", "apprise", "shoutrrr", "pushover", "imessage", "herdr", "command"], "description": "Static single-route override; otherwise inherit effective notify.via, including its cascade (which cannot contain alert)." },
+                  "via": { "enum": ["stderr", "desktop", "apprise", "shoutrrr", "pushover", "inbox", "imessage", "herdr", "command"], "description": "Static single-route override; otherwise inherit effective notify.via, including its cascade (which cannot contain alert)." },
                   "herdr_session": { "$ref": "#/definitions/staticSelector", "description": "Static session override; otherwise inherit herdr.session." },
                   "apprise_tag": { "$ref": "#/definitions/staticSelector", "description": "Static Apprise tag override; otherwise inherit apprise.tag." }
                 }
@@ -264,13 +277,13 @@
   "definitions": {
     "notifyRoute": {
       "oneOf": [
-        { "enum": ["stderr", "desktop", "alert", "apprise", "shoutrrr", "pushover", "imessage", "herdr", "command"] },
+        { "enum": ["stderr", "desktop", "alert", "apprise", "shoutrrr", "pushover", "inbox", "imessage", "herdr", "command"] },
         { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/notifyStep" } }
       ]
     },
     "notifyStep": {
       "oneOf": [
-        { "enum": ["stderr", "desktop", "alert", "apprise", "shoutrrr", "pushover", "imessage", "herdr", "command"] },
+        { "enum": ["stderr", "desktop", "alert", "apprise", "shoutrrr", "pushover", "inbox", "imessage", "herdr", "command"] },
         {
           "type": "object",
           "minProperties": 1,
@@ -307,6 +320,18 @@
                 "expire": { "type": "string", "pattern": "^\\+?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:ns|us|µs|μs|ms|s|m|h)(?:(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:ns|us|µs|μs|ms|s|m|h))*$", "description": "Whole-second Go duration of at most 3h after which emergency repeats stop." },
                 "device": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,25}(,[A-Za-z0-9_-]{1,25})*$", "description": "Comma-separated Pushover device names; default all devices." }
               }
+            },
+            "inbox": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "url": { "type": "string", "pattern": "^https?://[^\\s@?#]+$", "maxLength": 512, "description": "Agent Inbox base URL or full /v1/events URL for this step; overrides inbox.url/url_env." },
+                "url_env": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Environment variable name holding the Agent Inbox URL for this step; mutually exclusive with url." },
+                "token_env": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Environment variable name holding the Agent Inbox bearer token for this step." },
+                "machine": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Optional machine label for herdr origin coordinates in this step." },
+                "urgency": { "enum": ["low", "normal", "high"], "description": "Optional Agent Inbox urgency override for this step." }
+              },
+              "not": { "required": ["url", "url_env"] }
             },
             "imessage": {
               "type": "object",

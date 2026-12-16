@@ -127,7 +127,13 @@ wait:
 	if code != 0 {
 		kind = "failure"
 	}
-	message := delivery.Message{Title: title, Body: commandLine(args) + " " + outcome + humanDuration(elapsed), Type: kind}
+	message := delivery.Message{
+		Title:         title,
+		TitleExplicit: cmd.IsSet("title"),
+		Body:          commandLine(args) + " " + outcome + humanDuration(elapsed),
+		Type:          kind,
+		Level:         cmd.String("level"),
+	}
 	if result := delivery.Notify(deliverCtx, cfg, message, cmd.ErrWriter); result.ExitCode() != 0 {
 		fmt.Fprintf(cmd.ErrWriter, "%s %s\n", style.warning("tell:"), humanReason(result.Route, result.Failure.Reason, result.Error()))
 	}

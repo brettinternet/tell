@@ -75,7 +75,7 @@ var fields = map[string]fieldKind{
 	"listen.routes": fieldRoutes, "listen.github.repository_ids": fieldRepositoryIDs,
 	"listen.slack.app_token_env": fieldString, "listen.github.secret_env": fieldString, "listen.pushover.callback_secret_env": fieldString, "listen.http.addr": fieldString,
 	"notify": fieldMapping, "notify.desktop": fieldMapping, "apprise": fieldMapping, "shoutrrr": fieldMapping, "imessage": fieldMapping,
-	"pushover": fieldMapping, "herdr": fieldMapping, "send": fieldMapping, "secrets": fieldMapping, "mcp": fieldMapping,
+	"pushover": fieldMapping, "inbox": fieldMapping, "herdr": fieldMapping, "send": fieldMapping, "secrets": fieldMapping, "mcp": fieldMapping,
 	"notify.via": fieldNotifyVia, "notify.levels": fieldNotifyLevels, "notify.fallback_on": fieldFallbackOn, "notify.fallback_notice": fieldString,
 	"notify.command": fieldArgv, "notify.desktop.on_click": fieldArgv,
 	"secrets.policy": fieldString, "timeout": fieldString,
@@ -84,6 +84,8 @@ var fields = map[string]fieldKind{
 	"send.via": fieldString, "send.to": fieldString, "send.from": fieldString,
 	"pushover.token_env": fieldString, "pushover.user_env": fieldString, "pushover.priority": fieldString,
 	"pushover.retry": fieldString, "pushover.expire": fieldString, "pushover.device": fieldString,
+	"inbox.url": fieldString, "inbox.url_env": fieldString, "inbox.token_env": fieldString,
+	"inbox.machine": fieldString, "inbox.urgency": fieldString,
 	"mcp.agent_targets": fieldBool,
 }
 
@@ -254,7 +256,7 @@ func parseNotifyLevels(node *yaml.Node) (map[string]NotifyLevel, error) {
 		case value.Kind == yaml.ScalarNode && value.Tag == "!!str" && validNotifyRoute(value.Value):
 			levels[key.Value] = NotifyLevel{Via: value.Value}
 		default:
-			return nil, fmt.Errorf("line %d: %s must be a route or an ordered route list: stderr, desktop, alert, apprise, shoutrrr, imessage, pushover, herdr, or command%s", value.Line, name, DidYouMean(value.Value, notifyRoutes...))
+			return nil, fmt.Errorf("line %d: %s must be a route or an ordered route list: stderr, desktop, alert, apprise, shoutrrr, imessage, pushover, inbox, herdr, or command%s", value.Line, name, DidYouMean(value.Value, notifyRoutes...))
 		}
 	}
 	return levels, nil
@@ -272,7 +274,7 @@ func parseNotifySteps(node *yaml.Node, field string) ([]NotifyStep, error) {
 		if item.Kind == yaml.ScalarNode && item.Tag == "!!str" {
 			step := NotifyStep{Via: item.Value}
 			if !validNotifyRoute(step.Via) || strings.ContainsAny(step.Via, "\x00\x1b\r\n") {
-				return nil, fmt.Errorf("line %d: %s step must name stderr, desktop, alert, apprise, shoutrrr, imessage, pushover, herdr, or command%s", item.Line, field, DidYouMean(step.Via, notifyRoutes...))
+				return nil, fmt.Errorf("line %d: %s step must name stderr, desktop, alert, apprise, shoutrrr, imessage, pushover, inbox, herdr, or command%s", item.Line, field, DidYouMean(step.Via, notifyRoutes...))
 			}
 			steps = append(steps, step)
 			continue
@@ -296,7 +298,7 @@ func parseNotifySteps(node *yaml.Node, field string) ([]NotifyStep, error) {
 	return steps, nil
 }
 
-var notifyRoutes = []string{"stderr", "desktop", "alert", "apprise", "shoutrrr", "imessage", "pushover", "herdr", "command"}
+var notifyRoutes = []string{"stderr", "desktop", "alert", "apprise", "shoutrrr", "imessage", "pushover", "inbox", "herdr", "command"}
 
 func validNotifyRoute(route string) bool { return slices.Contains(notifyRoutes, route) }
 
@@ -351,6 +353,10 @@ func parseNotifyStepOptions(node *yaml.Node, step *NotifyStep) error {
 			if err := applyPushoverOption(&step.Pushover, key.Value, value.Value); err != nil {
 				return fmt.Errorf("line %d: %w", key.Line, err)
 			}
+		} else if step.Via == "inbox" {
+			if err := applyInboxOption(&step.Inbox, key.Value, value.Value); err != nil {
+				return fmt.Errorf("line %d: %w", key.Line, err)
+			}
 		} else if step.Via == "herdr" && key.Value == "session" {
 			step.Session = value.Value
 		} else if step.Via == "herdr" {
@@ -365,6 +371,9 @@ func parseNotifyStepOptions(node *yaml.Node, step *NotifyStep) error {
 		} else {
 			return fmt.Errorf("line %d: route %s does not accept step options", key.Line, step.Via)
 		}
+	}
+	if step.Via == "inbox" && step.Inbox.URL != "" && step.Inbox.URLEnv != "" {
+		return fmt.Errorf("line %d: inbox.url and inbox.url_env cannot be used together", node.Line)
 	}
 	return nil
 }

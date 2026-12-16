@@ -57,7 +57,7 @@ Shared `tell.yaml` uses a fail-closed allowlist: only `version`, `timeout`,
 `apprise.tag`, and `apprise.format` are allowed. Every other key — including
 `notify.via`, `notify.levels`, `notify.fallback_on`, `notify.fallback_notice`,
 `notify.command`, `notify.desktop.on_click`, `apprise.config`,
-`shoutrrr.urls_env`, the whole `pushover` block, `imessage.to`, `herdr.session`,
+`shoutrrr.urls_env`, the whole `pushover` and `inbox` blocks, `imessage.to`, `herdr.session`,
 `send.via`, `send.to`, `send.from`, `secrets.policy`, `mcp.agent_targets`, and
 the whole `listen` block — is rejected even if a higher layer overrides it.
 
@@ -159,6 +159,7 @@ does not change the project; no repository code runs.
 | `shoutrrr.urls_env` | — | `TELL_SHOUTRRR_URLS_ENV` | `--shoutrrr-urls-env` |
 | `pushover.priority` | Pushover normal | `TELL_PUSHOVER_PRIORITY` | `--pushover-priority` |
 | `pushover.token_env`, `.user_env`, `.retry`, `.expire`, `.device` | — | — | — |
+| `inbox.url`, `.url_env`, `.token_env`, `.machine`, `.urgency` | — | — | — |
 | `imessage.to` | — | `TELL_IMESSAGE_TO` | `--imessage-to` |
 | `herdr.session` | — | `TELL_HERDR_SESSION` | `--herdr-session` |
 | `send.via` | — | `TELL_SEND_VIA` | `--send-via` |
@@ -193,7 +194,7 @@ send:
 | Field | Accepts |
 | --- | --- |
 | `timeout` | positive Go duration (`0s` refused) |
-| `notify.via` | `stderr`, `desktop`, `alert`, `apprise`, `shoutrrr`, `pushover`, `imessage`, `command`, `herdr`, or a nonempty list of those names, `apprise: {config, tag, format, urls_env}`, `shoutrrr: {urls_env}`, `pushover: {token_env, user_env, priority, retry, expire, device}`, `imessage: {to}`, `herdr: {session}`, and `alert: {wait}` steps (positive Go duration, default `2m`) |
+| `notify.via` | `stderr`, `desktop`, `alert`, `apprise`, `shoutrrr`, `pushover`, `inbox`, `imessage`, `command`, `herdr`, or a nonempty list of those names, `apprise: {config, tag, format, urls_env}`, `shoutrrr: {urls_env}`, `pushover: {token_env, user_env, priority, retry, expire, device}`, `inbox: {url, url_env, token_env, machine, urgency}`, `imessage: {to}`, `herdr: {session}`, and `alert: {wait}` steps (positive Go duration, default `2m`) |
 | `notify.levels` | map of `low`, `high`, `critical` to a `notify.via` value; `normal` is rejected (set `notify.via`) |
 | `notify.fallback_on` | nonempty subset of `not_sent`, `failed`; cascade only |
 | `notify.fallback_notice` | `none` or `title` (prefix later titles with the first step's label and reason); cascade only |
@@ -208,6 +209,10 @@ send:
 | `pushover.priority` | `lowest`, `low`, `normal`, `high`, `emergency`; default is Pushover's normal. The flag or environment variable overrides every `pushover` step's priority |
 | `pushover.retry`, `pushover.expire` | whole-second Go durations, required for `emergency`: retry ≥ `30s`, expire ≤ `3h` |
 | `pushover.device` | comma-separated device names; default all devices |
+| `inbox.url`, `inbox.url_env` | mutually exclusive Agent Inbox base URL or full `/v1/events` URL (`http`/`https`, no credentials, query, or fragment), or an environment variable name holding it; required for `inbox` unless each step sets one |
+| `inbox.token_env` | environment variable name holding the Agent Inbox bearer token; required for `inbox` unless each step sets it |
+| `inbox.machine` | optional Herdr origin machine label (`[A-Za-z0-9._-]{1,64}`, default `local` when inside Herdr) |
+| `inbox.urgency` | optional urgency override (`low`, `normal`, `high`); otherwise derived from `--level` |
 | `imessage.to` | one E.164 phone number (`+15551234567`) or Apple ID email; required for the `imessage` route unless each step sets `to` |
 | `herdr.session` | existing session name; `default` for the default session |
 | `send.via` | `hcom` or `herdr`; no default |
@@ -233,12 +238,20 @@ overrides `shoutrrr.urls_env`. Tell reads it at send time and never prints it;
 unset or empty is `not_sent/missing_urls`, and an unparsable URL or unknown
 service is `not_sent/invalid_config`.
 
-Pushover is the one route whose credentials Tell reads, because the receipt
-and cancel-by-tag API need a direct call ([why](design.md#pushover-delivery)).
+Pushover is one of the routes whose credentials Tell reads directly, because
+the receipt and cancel-by-tag API need a direct call ([why](design.md#pushover-delivery)).
 Only the variable names appear in config, and only in personal files; a
 step's options override the top-level `pushover` block. Unset or empty
 variables are `not_sent/invalid_config`; doctor reports `missing_credentials`
 or `invalid_credentials` (not 30 letters and digits).
+
+Agent Inbox (`inbox`) also reads its bearer token from `inbox.token_env` (and
+optionally its endpoint URL from `inbox.url_env`, mutually exclusive with
+`inbox.url`) in personal config only ([details](design.md#agent-inbox-delivery)).
+Step options override top-level `inbox` settings; a step with `url` or `url_env`
+does not inherit the opposite top-level field. When the Agent Inbox service runs
+on the same host and calls `tell notify` to reach you, configure that service
+with a separate human-only `TELL_CONFIG` so alerts do not loop back into `inbox`.
 
 iMessage `to` is the recipient handle; a step's value overrides `imessage.to`.
 It is personal routing, so shared `tell.yaml` rejects it, and a missing or
@@ -256,7 +269,7 @@ Third-party delivery provider subprocesses (`apprise`, `herdr`, `hcom`,
 strip all configured inbound and outbound credential variables
 (`listen.slack.app_token_env`, `listen.github.secret_env`,
 `listen.pushover.callback_secret_env`, `pushover.token_env`,
-`pushover.user_env`, `shoutrrr.urls_env`, and per-step `urls_env`, `token_env`,
+`pushover.user_env`, `inbox.token_env`, `shoutrrr.urls_env`, and per-step `urls_env`, `token_env`,
 and `user_env` across `notify.via` and `notify.levels`), passing `APPRISE_URLS`
 only to an Apprise step that explicitly selects it. Listener `listen.routes[].run`
 commands strip only inbound listener credentials so run actions can still invoke
@@ -313,7 +326,7 @@ $ tell --json doctor
 ```
 
 It checks each selected notify step, other explicitly configured routes
-(Apprise settings, `shoutrrr.urls_env`, `pushover`, `imessage.to`, `herdr.session`, `notify.command`), and the send route when
+(Apprise settings, `shoutrrr.urls_env`, `pushover`, `inbox`, `imessage.to`, `herdr.session`, `notify.command`), and the send route when
 `send.via`/`send.to` are set. Defaults alone add nothing; use
 `tell doctor --via desktop` to check desktop.
 
@@ -326,6 +339,7 @@ It checks each selected notify step, other explicitly configured routes
 | apprise | `apprise --dry-run` matches ≥1 service | credentials, reachability |
 | shoutrrr | URL variable is set and every URL parses to a known service | credentials, reachability |
 | pushover | token and user key variables are set and 30 letters and digits; no network | that Pushover accepts them |
+| inbox | `url` or `url_env` is a valid http(s) URL without credentials/query/fragment and `token_env` is set without controls; no network | server reachability, token validity |
 | imessage | macOS, `osascript`, an enabled iMessage account, Automation allowed (reads accounts; may open Messages) | recipient reachability |
 | herdr | `herdr session list --json` shows the session running | — |
 | send/hcom | `hcom list --json` has one exact active name | — |

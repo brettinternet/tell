@@ -94,12 +94,14 @@ func (cfg Config) ProviderEnv(env []string) []string {
 	add(cfg.PushoverCallbackSecretEnv())
 	add(cfg.Pushover.TokenEnv)
 	add(cfg.Pushover.UserEnv)
+	add(cfg.Inbox.TokenEnv)
 	add(cfg.Shoutrrr.UrlsEnv)
 	addSteps := func(steps []NotifyStep) {
 		for _, step := range steps {
 			add(step.UrlsEnv)
 			add(step.TokenEnv)
 			add(step.UserEnv)
+			add(step.Inbox.TokenEnv)
 		}
 	}
 	addSteps(cfg.Notify.Steps)

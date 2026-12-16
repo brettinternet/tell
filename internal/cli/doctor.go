@@ -163,13 +163,26 @@ func humanReason(route, reason, fallback string) string {
 			return "the configured Shoutrrr URLs environment variable is unset or empty; set it or choose another route"
 		}
 		return "the configured Apprise URLs environment variable is unset or empty; set it or choose another route"
+	case "missing_url":
+		return "the configured inbox.url_env environment variable is unset or empty; set it or choose another route"
+	case "invalid_url":
+		return "inbox.url (or inbox.url_env) must be an absolute http or https URL without credentials, query, or fragment"
 	case "missing_credentials":
+		if route == "inbox" {
+			return "set the variable named by inbox.token_env; readiness is local only, not authentication"
+		}
 		return "set the variables named by pushover.token_env and pushover.user_env; readiness is local only, not authentication"
 	case "invalid_credentials":
+		if route == "inbox" {
+			return "the variable named by inbox.token_env contains invalid control characters"
+		}
 		return "the Pushover token or user key variable is not a 30-character key; check the variables named by pushover.token_env and pushover.user_env"
 	case "invalid_config":
 		if route == "shoutrrr" {
 			return "the Shoutrrr URLs could not be parsed or name an unknown service; check the variable's value"
+		}
+		if route == "inbox" {
+			return "check inbox.url (or inbox.url_env) and inbox.token_env in personal config"
 		}
 		return "readiness check did not succeed; check the provider setup"
 	case "probe_failed", "provider_failure":

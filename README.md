@@ -56,6 +56,7 @@ Optional routes need their own executable on PATH:
 | apprise | `apprise` and its own config |
 | shoutrrr | nothing (built in); URLs in an env var you name |
 | pushover | nothing (built in); token and user key in env vars you name |
+| inbox | nothing (built in); URL (or URL env var) and bearer token env var in personal config |
 | imessage | macOS Messages signed in to iMessage; `osascript` |
 | herdr | `herdr` and a running session |
 | hcom | `hcom` and a participating recipient |
@@ -178,6 +179,7 @@ See [configuration](docs/configuration.md) for every key and flag, and
 | apprise | `tell notify --via apprise --apprise-tag phone "Done"` |
 | shoutrrr | `PHONE_URLS='ntfy://ntfy.sh/topic' tell notify --via shoutrrr --shoutrrr-urls-env PHONE_URLS "Done"` |
 | pushover | `tell --json notify --via pushover --pushover-tag inc-1 "Disk full"` (emergency priority returns a `receipt`) |
+| inbox | `tell notify --via inbox --level high "Tests failed"` (authenticated `POST /v1/events` with automatic Herdr origin coordinates) |
 | imessage | `tell notify --via imessage --imessage-to +15551234567 "Done"` |
 | herdr | `tell notify --via herdr --herdr-session work "Done"` |
 | command | `tell notify --via command "Done"` |
@@ -241,6 +243,27 @@ tell pushover cancel --tag inc-1 # stop the repeating alert
 
 Emergency alerts repeat on the phone until acknowledged or expired; Tell never
 waits or polls. See [escalation](examples/escalate/README.md).
+
+### Agent Inbox
+
+The `inbox` route sends one-shot authenticated `POST /v1/events` JSON payloads
+to an Agent Inbox server, automatically attaching `herdr` origin coordinates
+(`machine`, `workspace_id`, `pane_id`, optional `agent`) when invoked inside
+Herdr:
+
+```yaml
+# ~/.config/tell/config.yaml
+notify:
+  via: [inbox, pushover]
+inbox:
+  url: http://127.0.0.1:8766   # or url_env: AGENT_INBOX_URL (mutually exclusive)
+  token_env: AGENT_INBOX_TOKEN
+  machine: baja                # optional; defaults to local inside Herdr
+```
+
+If the Agent Inbox host itself invokes `tell notify` to reach you (for example
+through `TellNotifier`), run it with a dedicated human-only `TELL_CONFIG`
+(such as desktop/Pushover) so outbound alerts do not loop back into `inbox`.
 
 ### Ordered notify fallback
 

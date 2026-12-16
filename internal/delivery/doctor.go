@@ -86,6 +86,7 @@ func Doctor(ctx context.Context, cfg config.Config) []Readiness {
 		{"shoutrrr", cfg.Shoutrrr.UrlsEnv != ""},
 		{"imessage", cfg.IMessage.To != ""},
 		{"pushover", cfg.Pushover != config.Pushover{}},
+		{"inbox", cfg.Inbox != config.Inbox{}},
 		{"herdr", cfg.Herdr.Session != ""},
 		{"command", len(cfg.Notify.Command) > 0},
 	} {
@@ -147,6 +148,9 @@ func checkNotifyStep(ctx context.Context, cfg config.Config, step config.NotifyS
 	if step.Via == "pushover" {
 		cfg.Pushover = step.Pushover
 	}
+	if step.Via == "inbox" {
+		cfg.Inbox = step.Inbox
+	}
 	return checkRouteWithEnv(ctx, cfg, step.Via, platform, step.UrlsEnv)
 }
 
@@ -192,6 +196,9 @@ func checkRouteWithEnv(ctx context.Context, cfg config.Config, route, platform, 
 	case "pushover":
 		// Credentials only; readiness never contacts Pushover.
 		return finish(PushoverReadiness(cfg.Pushover))
+	case "inbox":
+		// URL and token env only; readiness never contacts Agent Inbox.
+		return finish(InboxReadiness(cfg.Inbox))
 	case "imessage":
 		timeout, _ := time.ParseDuration(cfg.Timeout)
 		return finish(checkIMessage(ctx, timeout, platform))

@@ -36,7 +36,7 @@ plugin registry.
 ## Route policy
 
 Tell keeps its existing routes (`stderr`, `desktop`, `alert`, `apprise`,
-`shoutrrr`, `imessage`, `pushover`, `herdr`, and `command` for `notify`;
+`shoutrrr`, `imessage`, `pushover`, `inbox`, `herdr`, and `command` for `notify`;
 `hcom` and `herdr` for `send`) for compatibility, and freezes new in-process
 third-party provider SDKs.
 
@@ -44,7 +44,8 @@ Every built-in route adds surface area across CLI flags, YAML config, JSON
 schemas, MCP, and listener actions, and third-party provider SDKs pull
 transitive protocol dependencies into the binary. New built-in routes are
 accepted only when a required response or interaction contract — such as
-emergency receipts and tag cancellation (`pushover`) or native OS click
+emergency receipts and tag cancellation (`pushover`), structured Agent Inbox
+events with Herdr origin coordinates (`inbox`), or native OS click
 activation and presence checks (`desktop`, `alert`) — cannot be expressed
 through `apprise`, `shoutrrr`, or `notify.command`.
 
@@ -53,7 +54,8 @@ through `apprise`, `shoutrrr`, or `notify.command`.
 `notify` asks a person for attention. stderr (the default) keeps stdout and
 `--json` clean; desktop and Herdr need no extra runtime; Apprise fans out to
 services; Shoutrrr fans out in-process with no extra runtime; Pushover calls its API
-directly and returns emergency receipts; iMessage texts a
+directly and returns emergency receipts; Agent Inbox posts structured events
+with Herdr origin coordinates; iMessage texts a
 phone through macOS Messages; command runs one personal executable.
 
 `run` wraps the most common notify: "tell me when this finishes". It runs one
@@ -557,6 +559,51 @@ net/http errors embed request URLs, and a receipt lookup carries the token in
 its query, so results carry only fixed messages. Diagnostics never include the
 token, user key, receipt, callback URL, or body; the receipt appears only as
 `--json` data on stdout. Redirects are not followed.
+
+## Agent Inbox delivery
+
+`inbox` sends one-shot authenticated `POST /v1/events` JSON payloads in-process
+using Go's standard `net/http` client. It is personal-config-only (rejected in
+shared `tell.yaml`) and takes mutually exclusive `url` or `url_env` (base URL or
+full `/v1/events` URL, normalized to `/v1/events`, `http`/`https` only, no
+userinfo/query/fragment), required `token_env` (sent as `Authorization: Bearer`),
+optional `machine` label, and optional `urgency` override.
+
+Tell maps prepared (normalized and secret-redacted) messages to the Agent Inbox
+schema:
+
+- `summary` (≤300 UTF-16 code units): the first non-empty body line when `-t`/`--title`
+  was omitted (so default project titles never collapse cooldown dedup), or
+  `title: firstLine` when `-t`/`--title` was explicitly set.
+- `details` (≤4096 UTF-16 code units, omitted when redundant): full body plus
+  `--url` on the last line, preserving `--url` under truncation.
+- `urgency`: step/config `urgency` override, else `--level` (`low`→`low`,
+  `normal`→`normal`, `high`/`critical`→`high`).
+- `kind`: `--type` (`info`→`update`, `success`→`completed`, `warning`/`failure`→`alert`).
+- `project` (≤120 UTF-16 code units): `filepath.Base(project)`, never raw paths.
+- `herdr`: captured from Tell's own `HERDR_WORKSPACE_ID`, `HERDR_PANE_ID`, and
+  optional `HERDR_AGENT_NAME`. Malformed ambient values are dropped fail-open so
+  stale environment variables cannot trigger HTTP 400. The `herdr` object is
+  emitted only when at least one valid Herdr coordinate is captured, with
+  `machine` set to `inbox.machine` or `local`. Tell continues stripping `HERDR_*`
+  from child processes.
+
+| Condition | Tell outcome |
+| --- | --- |
+| HTTP 2xx (`202 Accepted`) with JSON `{"accepted": true}` | accepted |
+| missing/invalid URL, `url_env`, or `token_env` | not_sent/invalid_config |
+| HTTP 3xx (redirects disabled) | not_sent/invalid_config |
+| HTTP 429 | not_sent/rate_limited |
+| other HTTP 4xx | not_sent/invalid_config |
+| connection failed before the request was written | not_sent/start_failed |
+| HTTP 5xx | failed/provider_failure |
+| timeout or cancel after the request was written | uncertain/timeout or cancelled |
+| unreadable or non-confirming 2xx body | uncertain/invalid_response |
+
+`tell doctor --via inbox` checks URL/`url_env` and `token_env` offline without
+network calls. Never point an Agent Inbox server's own outbound `tell notify`
+process at a config whose default route is `inbox` (use a dedicated human-only
+`TELL_CONFIG` for the assistant service to avoid `agent → tell → agent` loops).
 
 ## iMessage delivery
 
