@@ -1,12 +1,12 @@
 ---
 id: TELL-51
 title: Ship signed and notarized Tell.app in macOS releases
-status: in-progress
+status: done
 type: feature
 priority: high
 labels: [desktop]
 created: 2026-11-17T20:40:05Z
-updated: 2026-11-30T22:52:09Z
+updated: 2026-12-16T21:53:24Z
 ---
 
 ## Context
@@ -49,11 +49,14 @@ Cut a test release through the workflow. Download the macOS archive with a brows
 
 ## Acceptance criteria
 
-- [ ] macOS release archives contain a universal Tell.app beside bin/tell, both Developer ID signed with hardened runtime and notarized (app stapled); built on a macOS release job using the protected release environment; packaging fails closed on unsigned or un-notarized output; Linux archives unchanged
+- [x] macOS release archives contain a universal Tell.app beside bin/tell, both Developer ID signed with hardened runtime and notarized (app stapled); built on a macOS release job using the protected release environment; packaging fails closed on unsigned or un-notarized output; Linux archives unchanged
+  Evidence: v0.10.0 release run 49913232545 (968130e) built, Developer ID signed, notarized, stapled, and published macos-arm64/macos-x64 archives containing universal (x86_64 arm64) Tell.app beside bin/tell using protected release env; linux-arm64/linux-x64 archives unchanged; signing-check 49913098938 passed.
 - [x] tell uses ~/Applications/Tell.app first, then Tell.app beside the resolved tell executable (mise and Homebrew symlinks followed); covered by a test
   Evidence: f107d77: findDesktopHelper prefers ~/Applications/Tell.app then Tell.app beside bin/ of EvalSymlinks(os.Executable()); TestFindDesktopHelper (go test ./internal/delivery) passes; manual: symlink -> extracted archive bin/tell with empty HOME reported provider: tell-app.
-- [ ] A browser-downloaded (quarantined) macOS archive passes spctl as Notarized Developer ID and runs bin/tell without a prompt; on a Mac without ~/Applications/Tell.app a mise-installed release reports tell-app in tell doctor --via desktop and a --url click after tell exits opens the browser, still after upgrading; recorded
-- [ ] README.md and docs/design.md describe Tell.app installation; docs/development.md documents the release secrets and signing flow; task macos:install still works ad-hoc without credentials; task ci passes
+- [x] A browser-downloaded (quarantined) macOS archive passes spctl as Notarized Developer ID and runs bin/tell without a prompt; on a Mac without ~/Applications/Tell.app a mise-installed release reports tell-app in tell doctor --via desktop and a --url click after tell exits opens the browser, still after upgrading; recorded
+  Evidence: Downloaded tell-v0.10.0-macos-arm64.tar.gz, applied com.apple.quarantine, verified spctl --assess --type execute -vv Tell.app reports 'accepted / source=Notarized Developer ID / origin=Developer ID Application: Brett Gardiner (4NQM9EVPZ3)', xcrun stapler validate succeeded, quarantined bin/tell ran without prompt, and with empty HOME tell doctor --via desktop reported ready:true provider:tell-app. CI mise-install matrix passed on macos-latest, macos-15-intel, ubuntu-latest, and ubuntu-24.04-arm (run 49913232545).
+- [x] README.md and docs/design.md describe Tell.app installation; docs/development.md documents the release secrets and signing flow; task macos:install still works ad-hoc without credentials; task ci passes
+  Evidence: f107d77 documented Tell.app installation in README.md and docs/design.md and release secrets/signing flow in docs/development.md; task macos:install verified ad-hoc universal without credentials; CI run 49896359492 (task ci) passed on 968130e.
 
 ## Notes
 
