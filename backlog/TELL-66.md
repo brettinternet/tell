@@ -1,11 +1,11 @@
 ---
 id: TELL-66
 title: Add Agent Inbox HTTP notify route with automatic Herdr origin coordinates
-status: todo
+status: done
 type: feature
 priority: high
 created: 2026-12-16T17:19:03Z
-updated: 2026-12-16T18:37:23Z
+updated: 2026-12-16T19:17:09Z
 ---
 
 ## Context
@@ -54,8 +54,17 @@ Coding agents and background jobs across local and remote machines need to route
 
 ## Acceptance criteria
 
-- [ ] Personal config supports the inbox notify route (single route, notify.levels, cascades, listen.routes[].notify.via, and mcp.agent_targets route selection without URL/token overrides) with mutually exclusive url/url_env, required token_env, optional machine and urgency, ProviderEnv token stripping, shared tell.yaml rejection, and strict validation in tell.schema.json
-- [ ] notify, run, and mcp pass Level and TitleExplicit into delivery.Message and map payloads to Agent Inbox POST /v1/events (first body line as summary when title is default so dedup does not collapse, UTF-16-bounded summary <=300 and details <=4096, basename project <=120, urgency from override or Level, kind from Type)
-- [ ] inbox delivery sends authenticated one-shot POST /v1/events JSON (normalizing base or /v1/events URLs) with redirects disabled, WroteRequest pre/post-write tracking, verified 2xx accepted: true receipts, proper status-to-outcome mapping (3xx/4xx/429 -> not_sent, 5xx -> failed, post-write/unreadable 2xx -> uncertain), secret redaction, and no credential/URL/body leakage in errors or diagnostics
-- [ ] When invoked inside Herdr, Tell reads HERDR_WORKSPACE_ID, HERDR_PANE_ID, and optional HERDR_AGENT_NAME from its own environment, drops malformed ambient values fail-open, emits herdr only when at least one valid Herdr coordinate is present (with configured machine or local), and continues stripping HERDR_* from child processes
-- [ ] tell doctor --via inbox validates URL/url_env and token_env offline without network calls; README.md, docs/design.md, and docs/configuration.md document the route and avoiding agent -> tell -> agent loops; task ci passes cleanly
+- [x] Personal config supports the inbox notify route (single route, notify.levels, cascades, listen.routes[].notify.via, and mcp.agent_targets route selection without URL/token overrides) with mutually exclusive url/url_env, required token_env, optional machine and urgency, ProviderEnv token stripping, shared tell.yaml rejection, and strict validation in tell.schema.json
+  Evidence: go test -race ./internal/config ./internal/mcp passed: verified inbox personal config (single, levels, cascades, listen.routes[].notify.via, MCP agent_targets without URL/token overrides), mutually exclusive url/url_env, ProviderEnv token stripping, TestSharedConfigSchemaRuntimeParity (tell.schema.json + tell.shared.schema.json).
+- [x] notify, run, and mcp pass Level and TitleExplicit into delivery.Message and map payloads to Agent Inbox POST /v1/events (first body line as summary when title is default so dedup does not collapse, UTF-16-bounded summary <=300 and details <=4096, basename project <=120, urgency from override or Level, kind from Type)
+  Evidence: go test -race ./internal/delivery ./internal/cli ./internal/mcp passed: verified Level and TitleExplicit propagation from notify/run/mcp, first-line summary on default title, UTF-16 <=300/<=4096 truncation with preserved --url, basename project <=120, urgency override/Level mapping, and Type->kind mapping.
+- [x] inbox delivery sends authenticated one-shot POST /v1/events JSON (normalizing base or /v1/events URLs) with redirects disabled, WroteRequest pre/post-write tracking, verified 2xx accepted: true receipts, proper status-to-outcome mapping (3xx/4xx/429 -> not_sent, 5xx -> failed, post-write/unreadable 2xx -> uncertain), secret redaction, and no credential/URL/body leakage in errors or diagnostics
+  Evidence: go test -race ./internal/delivery passed (TestInboxHTTPOutcomesAndNoLeaks, TestInboxPayloadMappingAndRedaction): verified POST /v1/events URL normalization, Bearer auth, redirects disabled (3xx->not_sent), WroteRequest pre/post-write outcomes (202 accepted:true->accepted, unreadable/false 2xx->uncertain, 429/4xx->not_sent, 5xx->failed, post-write timeout->uncertain), secret redaction, and zero token/URL/body leakage.
+- [x] When invoked inside Herdr, Tell reads HERDR_WORKSPACE_ID, HERDR_PANE_ID, and optional HERDR_AGENT_NAME from its own environment, drops malformed ambient values fail-open, emits herdr only when at least one valid Herdr coordinate is present (with configured machine or local), and continues stripping HERDR_* from child processes
+  Evidence: go test -race ./internal/delivery ./internal/cli passed (TestInboxHerdrOriginCapture, TestNotifyAndRunInbox): verified HERDR_WORKSPACE_ID/HERDR_PANE_ID/optional HERDR_AGENT_NAME capture, fail-open dropping of malformed values, herdr omission outside Herdr, configured machine/local default, and continued HERDR_* stripping from child processes.
+- [x] tell doctor --via inbox validates URL/url_env and token_env offline without network calls; README.md, docs/design.md, and docs/configuration.md document the route and avoiding agent -> tell -> agent loops; task ci passes cleanly
+  Evidence: task ci passed cleanly on merge parent 3bc1f3d (betterleaks 0 leaks, govulncheck 0 vulns, gofmt/go vet/staticcheck/git-cliff clean, go test -race ./... all 5 packages pass, task smoke integration pass); verified offline tell doctor --via inbox (TestInboxDoctorOffline, TestDoctorInboxOffline) and updated README.md, docs/design.md, and docs/configuration.md including agent->tell->agent loop guidance.
+
+## Summary
+
+Implemented personal-config-only Agent Inbox HTTP notify route (`inbox`, POST /v1/events) with automatic fail-open Herdr origin capture (`HERDR_WORKSPACE_ID`, `HERDR_PANE_ID`, optional `HERDR_AGENT_NAME`), `Level` and `TitleExplicit` propagation across CLI `notify`/`run` and MCP, UTF-16 bounded payload mapping with URL preservation and secret redaction, strict HTTP redirect-disabled/WroteRequest outcome mapping, `ProviderEnv` token stripping, offline `tell doctor --via inbox`, JSON schemas (`tell.schema.json` and `tell.shared.schema.json`), and documentation (`README.md`, `docs/design.md`, `docs/configuration.md`). Landed commits 65f6f94 and 3bc1f3d (Go 1.27.5 / x/net v0.64.0 for clean govulncheck) onto main via --no-ff merge 96c67eb; full `task ci` passed.
