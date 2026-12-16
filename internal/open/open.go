@@ -31,7 +31,7 @@ var (
 	panePattern      = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}:p[A-Za-z0-9]{1,16}$`)
 	machinePattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	slackChanPattern = regexp.MustCompile(`^[CGD][A-Z0-9]{4,32}$`)
-	slackTeamPattern = regexp.MustCompile(`^T[A-Z0-9]{4,32}$`)
+	slackTeamPattern = regexp.MustCompile(`^[TE][A-Z0-9]{4,32}$`)
 	slackPNumPattern = regexp.MustCompile(`^p(\d{10})(\d{6})$`)
 	slackTSPattern   = regexp.MustCompile(`^\d{10}\.\d{6}$`)
 )
@@ -253,7 +253,10 @@ func rewriteSlackURL(teams map[string]string, u *url.URL, scheme string) (string
 	if host == "app.slack.com" {
 		return rewriteAppSlackURL(u)
 	}
-	workspace, ok := strings.CutSuffix(host, ".slack.com")
+	workspace, ok := strings.CutSuffix(host, ".enterprise.slack.com")
+	if !ok {
+		workspace, ok = strings.CutSuffix(host, ".slack.com")
+	}
 	if !ok || workspace == "" || strings.Contains(workspace, ".") {
 		return "", false
 	}

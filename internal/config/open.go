@@ -47,7 +47,7 @@ type OpenMatch struct {
 
 var (
 	slackWorkspacePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-	slackTeamIDPattern    = regexp.MustCompile(`^T[A-Z0-9]{4,32}$`)
+	slackTeamIDPattern    = regexp.MustCompile(`^[TE][A-Z0-9]{4,32}$`)
 	bundleIDPattern       = regexp.MustCompile(`^[A-Za-z0-9.-]{1,128}$`)
 	hostLabelPattern      = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 )
@@ -135,7 +135,7 @@ func parseOpenSlackTeams(node *yaml.Node) (map[string]string, error) {
 		}
 		teamID := strings.TrimSpace(val.Value)
 		if !slackTeamIDPattern.MatchString(teamID) {
-			return nil, fmt.Errorf("line %d: open.slack_teams.%s must be a Slack team ID matching T[A-Z0-9]{4,32}", val.Line, ws)
+			return nil, fmt.Errorf("line %d: open.slack_teams.%s must be a Slack team or enterprise ID matching [TE][A-Z0-9]{4,32}", val.Line, ws)
 		}
 		teams[ws] = teamID
 	}

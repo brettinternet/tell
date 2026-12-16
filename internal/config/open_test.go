@@ -97,7 +97,7 @@ func TestOpenConfigRejectsSharedAndUnsafeValues(t *testing.T) {
 		{
 			name: "invalid slack team id",
 			yaml: "version: 1\nopen:\n  slack_teams:\n    acme: NOT_A_TEAM\n",
-			want: "Slack team ID",
+			want: "Slack team or enterprise ID",
 		},
 		{
 			name: "invalid focus_host with scheme",

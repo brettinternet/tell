@@ -75,7 +75,8 @@ func TestResolveSlackDeepLinks(t *testing.T) {
 	cfg := config.Open{
 		DefaultBrowser: "/Applications/Chromium.app",
 		SlackTeams: map[string]string{
-			"acme": "T0123456789",
+			"acme":      "T0123456789",
+			"acme-grid": "E0123456789",
 		},
 	}
 
@@ -91,6 +92,18 @@ func TestResolveSlackDeepLinks(t *testing.T) {
 		}
 		if !reflect.DeepEqual(plan.Commands, []Command{{Argv: []string{"/usr/bin/open", wantTarget}}}) {
 			t.Fatalf("unexpected commands: %#v", plan.Commands)
+		}
+	})
+
+	t.Run("enterprise grid workspace archive url rewrites to slack uri", func(t *testing.T) {
+		raw := "https://acme-grid.enterprise.slack.com/archives/C0123ABCD/p1712345678123456"
+		plan, err := Resolve(cfg, "", raw, "darwin", nil)
+		if err != nil {
+			t.Fatalf("Resolve failed: %v", err)
+		}
+		wantTarget := "slack://channel?team=E0123456789&id=C0123ABCD&message=1712345678.123456"
+		if plan.Kind != "slack" || plan.Target != wantTarget {
+			t.Fatalf("unexpected plan: %#v", plan)
 		}
 	})
 
