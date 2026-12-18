@@ -11,7 +11,7 @@ require (
 	github.com/nicholas-fedor/shoutrrr v0.25.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/rrethy/ahocorasick v1.0.0
-	github.com/urfave/cli/v3 v3.14.0
+	github.com/urfave/cli/v3 v3.15.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sys v0.50.0
 )
