@@ -41,12 +41,12 @@ func openURL(ctx context.Context, cmd *urfave.Command) error {
 		}
 		return manageDefaultBrowser(ctx, cmd, cmd.Bool("set-default"))
 	}
+	if cmd.NArg() != 1 {
+		return delivery.NewResult("open", "usage", "invalid_input", "open requires exactly one URL")
+	}
 	cfg, err := loadSettings(cmd)
 	if err != nil {
 		return delivery.NewResult("open", "config", "invalid_config", err.Error())
-	}
-	if cmd.NArg() != 1 {
-		return delivery.NewResult("open", "usage", "invalid_input", "open requires exactly one URL")
 	}
 	rawURL := cmd.Args().First()
 	timeout, err := time.ParseDuration(cfg.Timeout)
