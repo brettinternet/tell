@@ -494,3 +494,14 @@ func TestRunChildFlagsDoNotTriggerTellOutputModes(t *testing.T) {
 		t.Fatalf("run did not pass child flags verbatim: code=%d out=%q err=%q", code, out, errOut)
 	}
 }
+
+func TestOpenValidatesArgumentBeforeLoadingConfig(t *testing.T) {
+	environment(t)
+	writeUserConfig(t, "version: [")
+	for _, args := range [][]string{{"open"}, {"open", "https://example.com", "extra"}} {
+		code, out, errOut := run(args...)
+		if code != 2 || out != "" || !strings.Contains(errOut, "open requires exactly one URL") {
+			t.Fatalf("open argument validation: args=%v code=%d out=%q err=%q", args, code, out, errOut)
+		}
+	}
+}
