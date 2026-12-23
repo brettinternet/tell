@@ -241,7 +241,6 @@ func (cfg Config) Values() map[string]string {
 		"open.default_profile":                cfg.Open.DefaultProfile,
 		"open.herdr.app":                      cfg.Open.Herdr.App,
 		"open.herdr.focus_host":               cfg.Open.Herdr.FocusHost,
-		"open.herdr.session":                  cfg.Open.Herdr.Session,
 		"open.herdr.machines":                 strings.Join(cfg.Open.Herdr.Machines, ","),
 		"open.slack_teams":                    strconv.Itoa(len(cfg.Open.SlackTeams)),
 		"open.rules":                          strconv.Itoa(len(cfg.Open.Rules)),
@@ -433,8 +432,6 @@ func (cfg *Config) apply(key, value, base, source string) error {
 			return fmt.Errorf("open.herdr.focus_host: %w", err)
 		}
 		cfg.Open.Herdr.FocusHost = strings.ToLower(strings.TrimSpace(value))
-	case "open.herdr.session":
-		cfg.Open.Herdr.Session = value
 	default:
 		return fmt.Errorf("unknown setting %q", key)
 	}

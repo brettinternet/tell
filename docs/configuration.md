@@ -134,6 +134,28 @@ address, and routes. Keys, validation, and examples are in
 [Slack](../README.md#slack-event-capture) and
 [GitHub](../README.md#github-repository-webhooks).
 
+### URL opening
+
+`tell open` and Tell.app URL events read the personal `open` block. Herdr focus
+links target herdr-core (`herdr-app`) only:
+
+```text
+tell://herdr?terminal=t7[&machine=NAME]
+https://<focus_host>/focus/herdr?terminal=t7[&machine=NAME]
+```
+
+They run `herdr-app do agent.focus --terminal [NAME/]t7`, then on macOS
+activate Herdr.app. A missing or invalid `terminal`, any `workspace`, `tab`, or
+`pane` parameter, or an unlisted machine is refused.
+
+```yaml
+open:
+  herdr:
+    focus_host: inbox.example.com   # enables the https form
+    machines: [dev-a]               # remote names links may use; local needs none
+    app: dev.herdr.app              # macOS bundle ID (default)
+```
+
 ## Project discovery
 
 `-C DIR`, `--project DIR`, or `TELL_PROJECT` selects exactly that directory.

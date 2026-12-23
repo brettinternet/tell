@@ -23,7 +23,6 @@ open:
   herdr:
     app: com.mitchellh.ghostty
     focus_host: inbox.example.com
-    session: default
     machines:
       - dev-a
       - dev-b

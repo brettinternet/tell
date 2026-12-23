@@ -20,8 +20,8 @@ func openCommand() *urfave.Command {
 		Usage:     "Route a URL to Herdr, Slack, or a configured browser profile",
 		ArgsUsage: "[URL]",
 		Description: "Resolve and dispatch a URL using personal open.* configuration.\n" +
-			"Supports tell://herdr focus links (workspace/tab/pane or herdr-core terminal), configured HTTPS Herdr focus links, Slack deep-link rewrites, and ordered browser/profile rules.\n\n" +
-			"Examples:\n  tell open --dry-run https://github.com/acme/repo\n  tell open 'tell://herdr?workspace=w1A&tab=w1A:t1'\n  tell open 'tell://herdr?terminal=t7'\n  tell open --set-default",
+			"Supports tell://herdr focus links (herdr-core terminal), configured HTTPS Herdr focus links, Slack deep-link rewrites, and ordered browser/profile rules.\n\n" +
+			"Examples:\n  tell open --dry-run https://github.com/acme/repo\n  tell open 'tell://herdr?terminal=t7'\n  tell open --set-default",
 		Flags: []urfave.Flag{
 			&urfave.BoolFlag{Name: "dry-run", Usage: "Resolve the routing plan and print it without executing commands"},
 			&urfave.BoolFlag{Name: "set-default", Usage: "Register Tell.app as the default macOS handler for http, https, and tell URLs"},
@@ -56,9 +56,9 @@ func openURL(ctx context.Context, cmd *urfave.Command) error {
 
 	var plan open.Plan
 	if cmd.Bool("dry-run") {
-		plan, err = open.Resolve(cfg.Open, cfg.Herdr.Session, rawURL, runtime.GOOS, open.FindHerdr)
+		plan, err = open.Resolve(cfg.Open, rawURL, runtime.GOOS)
 	} else {
-		plan, err = open.Execute(ctx, timeout, cfg.Open, cfg.Herdr.Session, rawURL, runtime.GOOS)
+		plan, err = open.Execute(ctx, timeout, cfg.Open, rawURL, runtime.GOOS)
 	}
 	if err != nil {
 		return delivery.NewResult("open", "failed", "open_failed", err.Error())

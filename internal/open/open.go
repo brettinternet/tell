@@ -1,15 +1,12 @@
 // Package open routes desktop URLs according to personal Tell configuration:
-// Herdr workspace/tab and herdr-core terminal focus links, Slack desktop deep-link rewrites, and
+// herdr-core terminal focus links, Slack desktop deep-link rewrites, and
 // ordered browser/profile rules.
 package open
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,15 +20,11 @@ import (
 )
 
 const (
-	defaultHerdrApp = "com.mitchellh.ghostty"
-	herdrCoreApp    = "dev.herdr.app" // Herdr.app; open.herdr.app names the legacy terminal
+	defaultHerdrApp = "dev.herdr.app"
 	maxURLLength    = 4096
 )
 
 var (
-	workspacePattern = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}$`)
-	tabPattern       = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}:t[A-Za-z0-9]{1,16}$`)
-	panePattern      = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}:p[A-Za-z0-9]{1,16}$`)
 	terminalPattern  = regexp.MustCompile(`^t[A-Za-z0-9]{1,16}$`)
 	machinePattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	slackChanPattern = regexp.MustCompile(`^[CGD][A-Z0-9]{4,32}$`)
@@ -51,44 +44,6 @@ type Plan struct {
 	URL      string    `json:"url"`
 	Target   string    `json:"target"`
 	Commands []Command `json:"commands"`
-
-	// Internal Herdr metadata used by Execute to resolve a tab ID when only a
-	// pane ID was supplied and focus the exact pane.
-	herdrBin       string
-	herdrMachine   string
-	herdrPrefix    []string
-	herdrWorkspace string
-	herdrTab       string
-	herdrPane      string
-	herdrApp       string
-	platform       string
-}
-
-// FindHerdr locates the herdr executable even under launchd's minimal PATH.
-func FindHerdr() string {
-	if envBin := strings.TrimSpace(os.Getenv("HERDR_BIN_PATH")); filepath.IsAbs(envBin) && isExecutable(envBin) {
-		return envBin
-	}
-	if path, err := exec.LookPath("herdr"); err == nil && isExecutable(path) {
-		return path
-	}
-	home, _ := os.UserHomeDir()
-	candidates := []string{
-		"/opt/homebrew/bin/herdr",
-		"/usr/local/bin/herdr",
-	}
-	if home != "" {
-		candidates = append([]string{
-			filepath.Join(home, ".local", "share", "mise", "shims", "herdr"),
-			filepath.Join(home, ".local", "bin", "herdr"),
-		}, candidates...)
-	}
-	for _, candidate := range candidates {
-		if isExecutable(candidate) {
-			return candidate
-		}
-	}
-	return "herdr"
 }
 
 // FindHerdrApp locates the herdr-app (herdr-core) executable even under
@@ -122,7 +77,7 @@ func isExecutable(path string) bool {
 
 // Resolve computes the deterministic routing Plan for rawURL without executing
 // any commands.
-func Resolve(cfg config.Open, defaultHerdrSession, rawURL, platform string, lookupHerdr func() string) (Plan, error) {
+func Resolve(cfg config.Open, rawURL, platform string) (Plan, error) {
 	if err := validateRawURL(rawURL); err != nil {
 		return Plan{}, err
 	}
@@ -132,7 +87,7 @@ func Resolve(cfg config.Open, defaultHerdrSession, rawURL, platform string, look
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if isHerdrFocusURL(cfg.Herdr, u, scheme) {
-		return resolveHerdr(cfg.Herdr, defaultHerdrSession, u, rawURL, platform, lookupHerdr)
+		return resolveHerdr(cfg.Herdr, u, rawURL, platform)
 	}
 	if scheme == "file" {
 		return resolveBrowser(cfg, u, rawURL, platform)
@@ -173,13 +128,16 @@ func isHerdrFocusURL(cfg config.OpenHerdr, u *url.URL, scheme string) bool {
 	return false
 }
 
-func resolveHerdr(cfg config.OpenHerdr, defaultHerdrSession string, u *url.URL, rawURL, platform string, lookupHerdr func() string) (Plan, error) {
-	q := u.Query()
+// resolveHerdr plans a herdr-core terminal focus.
+func resolveHerdr(cfg config.OpenHerdr, u *url.URL, rawURL, platform string) (Plan, error) {
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return Plan{}, errors.New("herdr focus query is invalid")
+	}
+	if q.Has("workspace") || q.Has("tab") || q.Has("pane") {
+		return Plan{}, errors.New("herdr focus workspace, tab, and pane are not supported; use terminal")
+	}
 	machine := strings.TrimSpace(q.Get("machine"))
-	workspace := strings.TrimSpace(q.Get("workspace"))
-	tab := strings.TrimSpace(q.Get("tab"))
-	pane := strings.TrimSpace(q.Get("pane"))
-
 	if machine != "" && machine != "local" {
 		if !machinePattern.MatchString(machine) {
 			return Plan{}, errors.New("herdr focus machine identifier is invalid")
@@ -188,87 +146,7 @@ func resolveHerdr(cfg config.OpenHerdr, defaultHerdrSession string, u *url.URL, 
 			return Plan{}, fmt.Errorf("herdr focus machine %q is not allowlisted in open.herdr.machines", machine)
 		}
 	}
-	if q.Has("terminal") {
-		if q.Has("workspace") || q.Has("tab") || q.Has("pane") {
-			return Plan{}, errors.New("herdr focus terminal cannot be combined with workspace, tab, or pane")
-		}
-		return resolveHerdrTerminal(strings.TrimSpace(q.Get("terminal")), machine, rawURL, platform)
-	}
-	if workspace != "" && !workspacePattern.MatchString(workspace) {
-		return Plan{}, errors.New("herdr focus workspace ID is invalid")
-	}
-	if tab != "" && !tabPattern.MatchString(tab) {
-		return Plan{}, errors.New("herdr focus tab ID is invalid")
-	}
-	if pane != "" && !panePattern.MatchString(pane) {
-		return Plan{}, errors.New("herdr focus pane ID is invalid")
-	}
-	if workspace == "" && tab == "" && pane == "" {
-		return Plan{}, errors.New("herdr focus URL requires workspace, tab, or pane")
-	}
-
-	tabWS := prefixBeforeColon(tab)
-	paneWS := prefixBeforeColon(pane)
-	if workspace == "" {
-		if tabWS != "" {
-			workspace = tabWS
-		} else {
-			workspace = paneWS
-		}
-	}
-	if tabWS != "" && tabWS != workspace {
-		return Plan{}, errors.New("herdr focus tab ID does not match workspace ID")
-	}
-	if paneWS != "" && paneWS != workspace {
-		return Plan{}, errors.New("herdr focus pane ID does not match workspace ID")
-	}
-
-	herdrBin := "herdr"
-	if lookupHerdr != nil {
-		if resolved := strings.TrimSpace(lookupHerdr()); resolved != "" {
-			herdrBin = resolved
-		}
-	}
-	var prefix []string
-	if machine != "" && machine != "local" {
-		prefix = []string{"--machine", machine}
-	} else {
-		session := firstNonEmpty(cfg.Session, defaultHerdrSession)
-		if session != "" {
-			prefix = []string{"--session", session}
-		}
-	}
-
-	app := firstNonEmpty(cfg.App, defaultHerdrApp)
-	commands := buildHerdrCommands(herdrBin, prefix, workspace, tab, pane, machine, app, platform)
-	target := workspace
-	if pane != "" {
-		target = pane
-	} else if tab != "" {
-		target = tab
-	}
-	if machine != "" && machine != "local" {
-		target = machine + ":" + target
-	}
-	return Plan{
-		Kind:           "herdr",
-		URL:            rawURL,
-		Target:         target,
-		Commands:       commands,
-		herdrBin:       herdrBin,
-		herdrMachine:   machine,
-		herdrPrefix:    prefix,
-		herdrWorkspace: workspace,
-		herdrTab:       tab,
-		herdrPane:      pane,
-		herdrApp:       app,
-		platform:       platform,
-	}, nil
-}
-
-// resolveHerdrTerminal plans a herdr-core focus. The caller has already
-// validated machine against the allowlist.
-func resolveHerdrTerminal(terminal, machine, rawURL, platform string) (Plan, error) {
+	terminal := strings.TrimSpace(q.Get("terminal"))
 	if !terminalPattern.MatchString(terminal) {
 		return Plan{}, errors.New("herdr focus terminal ID is invalid")
 	}
@@ -278,38 +156,14 @@ func resolveHerdrTerminal(terminal, machine, rawURL, platform string) (Plan, err
 	}
 	commands := []Command{{Argv: []string{FindHerdrApp(), "do", "agent.focus", "--terminal", target}}}
 	if platform == "darwin" {
-		commands = append(commands, Command{Argv: []string{"/usr/bin/open", "-b", herdrCoreApp}})
+		commands = append(commands, Command{Argv: []string{"/usr/bin/open", "-b", firstNonEmpty(cfg.App, defaultHerdrApp)}})
 	}
 	return Plan{
 		Kind:     "herdr",
 		URL:      rawURL,
 		Target:   target,
 		Commands: commands,
-		platform: platform,
 	}, nil
-}
-
-func buildHerdrCommands(herdrBin string, prefix []string, workspace, tab, pane, machine, app, platform string) []Command {
-	var commands []Command
-	if workspace != "" {
-		argv := append([]string{herdrBin}, prefix...)
-		argv = append(argv, "workspace", "focus", workspace)
-		commands = append(commands, Command{Argv: argv})
-	}
-	if tab != "" {
-		argv := append([]string{herdrBin}, prefix...)
-		argv = append(argv, "tab", "focus", tab)
-		commands = append(commands, Command{Argv: argv})
-	}
-	if pane != "" && machine != "" && machine != "local" {
-		argv := append([]string{herdrBin}, prefix...)
-		argv = append(argv, "agent", "focus", pane)
-		commands = append(commands, Command{Argv: argv})
-	}
-	if platform == "darwin" && app != "" {
-		commands = append(commands, Command{Argv: []string{"/usr/bin/open", "-b", app}})
-	}
-	return commands
 }
 
 func rewriteSlackURL(teams map[string]string, u *url.URL, scheme string) (string, bool) {
@@ -403,7 +257,6 @@ func resolveSlack(rawURL, slackURI, platform string) (Plan, error) {
 		URL:      rawURL,
 		Target:   slackURI,
 		Commands: []Command{{Argv: argv}},
-		platform: platform,
 	}, nil
 }
 
@@ -470,7 +323,6 @@ func resolveBrowser(cfg config.Open, u *url.URL, rawURL, platform string) (Plan,
 		URL:      rawURL,
 		Target:   target,
 		Commands: []Command{{Argv: argv}},
-		platform: platform,
 	}, nil
 }
 
@@ -507,8 +359,8 @@ func matchAnyHost(patterns []string, host string) bool {
 }
 
 // Execute resolves and runs the planned argv commands for rawURL.
-func Execute(ctx context.Context, timeout time.Duration, cfg config.Open, defaultHerdrSession, rawURL, platform string) (Plan, error) {
-	plan, err := Resolve(cfg, defaultHerdrSession, rawURL, platform, FindHerdr)
+func Execute(ctx context.Context, timeout time.Duration, cfg config.Open, rawURL, platform string) (Plan, error) {
+	plan, err := Resolve(cfg, rawURL, platform)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -517,24 +369,13 @@ func Execute(ctx context.Context, timeout time.Duration, cfg config.Open, defaul
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	if plan.Kind == "herdr" && plan.herdrTab == "" && plan.herdrPane != "" {
-		if resolvedTab := lookupPaneTab(ctx, plan.herdrBin, plan.herdrPrefix, plan.herdrPane, plan.herdrWorkspace); resolvedTab != "" {
-			plan.herdrTab = resolvedTab
-			plan.Commands = buildHerdrCommands(plan.herdrBin, plan.herdrPrefix, plan.herdrWorkspace, resolvedTab, plan.herdrPane, plan.herdrMachine, plan.herdrApp, plan.platform)
-		}
-	}
 	for _, command := range plan.Commands {
 		if len(command.Argv) == 0 {
 			continue
 		}
-		isBestEffortRemoteAgentFocus := plan.Kind == "herdr" && len(command.Argv) >= 3 &&
-			command.Argv[len(command.Argv)-3] == "agent" && command.Argv[len(command.Argv)-2] == "focus"
 		cmd := exec.CommandContext(ctx, command.Argv[0], command.Argv[1:]...)
 		cmd.Stdin = nil
 		if out, err := cmd.CombinedOutput(); err != nil {
-			if isBestEffortRemoteAgentFocus {
-				continue
-			}
 			msg := strings.TrimSpace(string(out))
 			if msg != "" && len(msg) <= 200 {
 				return plan, fmt.Errorf("%s failed: %s", filepath.Base(command.Argv[0]), msg)
@@ -542,116 +383,7 @@ func Execute(ctx context.Context, timeout time.Duration, cfg config.Open, defaul
 			return plan, fmt.Errorf("%s failed: %w", filepath.Base(command.Argv[0]), err)
 		}
 	}
-	if plan.Kind == "herdr" && plan.herdrPane != "" && (plan.herdrMachine == "" || plan.herdrMachine == "local") {
-		if !focusLocalHerdrPane(ctx, plan.herdrPane) {
-			// Fall back to `herdr agent focus <pane>` if the socket path wasn't reachable.
-			argv := append([]string{}, plan.herdrPrefix...)
-			argv = append(argv, "agent", "focus", plan.herdrPane)
-			_ = exec.CommandContext(ctx, plan.herdrBin, argv...).Run()
-		}
-		if plan.platform == "darwin" && plan.herdrApp != "" {
-			_ = exec.CommandContext(ctx, "/usr/bin/open", "-b", plan.herdrApp).Run()
-		}
-	}
 	return plan, nil
-}
-
-func herdrSocketPath() string {
-	if env := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")); env != "" {
-		return env
-	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".config", "herdr", "herdr.sock")
-}
-
-// focusLocalHerdrPane sends a `pane.focus` RPC over the local Herdr Unix socket
-// so any pane (agent or shell) receives focus directly by ID.
-func focusLocalHerdrPane(ctx context.Context, paneID string) bool {
-	sock := herdrSocketPath()
-	if sock == "" {
-		return false
-	}
-	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	var d net.Dialer
-	conn, err := d.DialContext(callCtx, "unix", sock)
-	if err != nil {
-		return false
-	}
-	defer conn.Close()
-	if deadline, ok := callCtx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
-	req, err := json.Marshal(struct {
-		ID     string `json:"id"`
-		Method string `json:"method"`
-		Params struct {
-			PaneID string `json:"pane_id"`
-		} `json:"params"`
-	}{
-		ID:     "tell:pane:focus",
-		Method: "pane.focus",
-		Params: struct {
-			PaneID string `json:"pane_id"`
-		}{PaneID: paneID},
-	})
-	if err != nil {
-		return false
-	}
-	if _, err := conn.Write(append(req, '\n')); err != nil {
-		return false
-	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
-	if err != nil {
-		return false
-	}
-	var resp struct {
-		Error any `json:"error"`
-	}
-	if err := json.Unmarshal(line, &resp); err != nil {
-		return false
-	}
-	return resp.Error == nil
-}
-
-func lookupPaneTab(ctx context.Context, herdrBin string, prefix []string, paneID, workspaceID string) string {
-	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	argv := append([]string{}, prefix...)
-	argv = append(argv, "pane", "get", paneID)
-	out, err := exec.CommandContext(lookupCtx, herdrBin, argv...).Output()
-	if err != nil {
-		return ""
-	}
-	var parsed struct {
-		Result struct {
-			Pane struct {
-				TabID string `json:"tab_id"`
-			} `json:"pane"`
-		} `json:"result"`
-	}
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		return ""
-	}
-	tabID := strings.TrimSpace(parsed.Result.Pane.TabID)
-	if !tabPattern.MatchString(tabID) {
-		return ""
-	}
-	if workspaceID != "" && prefixBeforeColon(tabID) != workspaceID {
-		return ""
-	}
-	return tabID
-}
-
-func prefixBeforeColon(id string) string {
-	before, _, ok := strings.Cut(id, ":")
-	if !ok {
-		return ""
-	}
-	return before
 }
 
 func splitPath(p string) []string {

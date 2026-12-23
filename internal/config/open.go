@@ -27,7 +27,6 @@ type Open struct {
 type OpenHerdr struct {
 	App       string   `json:"app,omitempty"`
 	FocusHost string   `json:"focus_host,omitempty"`
-	Session   string   `json:"session,omitempty"`
 	Machines  []string `json:"machines,omitempty"`
 }
 

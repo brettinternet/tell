@@ -84,7 +84,7 @@ var fields = map[string]fieldKind{
 	"open": fieldMapping, "open.herdr": fieldMapping,
 	"open.default_browser": fieldString, "open.default_user_data_dir": fieldString, "open.default_profile": fieldString,
 	"open.slack_teams": fieldOpenSlackTeams, "open.rules": fieldOpenRules,
-	"open.herdr.app": fieldString, "open.herdr.focus_host": fieldString, "open.herdr.session": fieldString, "open.herdr.machines": fieldOpenMachines,
+	"open.herdr.app": fieldString, "open.herdr.focus_host": fieldString, "open.herdr.machines": fieldOpenMachines,
 	"notify.via": fieldNotifyVia, "notify.levels": fieldNotifyLevels, "notify.fallback_on": fieldFallbackOn, "notify.fallback_notice": fieldString,
 	"notify.command": fieldArgv, "notify.desktop.on_click": fieldArgv,
 	"secrets.policy": fieldString, "timeout": fieldString,
