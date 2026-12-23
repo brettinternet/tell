@@ -1,5 +1,5 @@
 // Package open routes desktop URLs according to personal Tell configuration:
-// Herdr workspace/tab focus links, Slack desktop deep-link rewrites, and
+// Herdr workspace/tab and herdr-core terminal focus links, Slack desktop deep-link rewrites, and
 // ordered browser/profile rules.
 package open
 
@@ -24,6 +24,7 @@ import (
 
 const (
 	defaultHerdrApp = "com.mitchellh.ghostty"
+	herdrCoreApp    = "dev.herdr.app" // Herdr.app; open.herdr.app names the legacy terminal
 	maxURLLength    = 4096
 )
 
@@ -31,6 +32,7 @@ var (
 	workspacePattern = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}$`)
 	tabPattern       = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}:t[A-Za-z0-9]{1,16}$`)
 	panePattern      = regexp.MustCompile(`^w[A-Za-z0-9]{1,16}:p[A-Za-z0-9]{1,16}$`)
+	terminalPattern  = regexp.MustCompile(`^t[A-Za-z0-9]{1,16}$`)
 	machinePattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	slackChanPattern = regexp.MustCompile(`^[CGD][A-Z0-9]{4,32}$`)
 	slackTeamPattern = regexp.MustCompile(`^[TE][A-Z0-9]{4,32}$`)
@@ -87,6 +89,30 @@ func FindHerdr() string {
 		}
 	}
 	return "herdr"
+}
+
+// FindHerdrApp locates the herdr-app (herdr-core) executable even under
+// launchd's minimal PATH.
+func FindHerdrApp() string {
+	if envBin := strings.TrimSpace(os.Getenv("HERDR_APP_BIN_PATH")); filepath.IsAbs(envBin) && isExecutable(envBin) {
+		return envBin
+	}
+	if path, err := exec.LookPath("herdr-app"); err == nil && isExecutable(path) {
+		return path
+	}
+	candidates := []string{
+		"/opt/homebrew/bin/herdr-app",
+		"/usr/local/bin/herdr-app",
+	}
+	if home, _ := os.UserHomeDir(); home != "" {
+		candidates = append(candidates, filepath.Join(home, ".local", "bin", "herdr-app"))
+	}
+	for _, candidate := range candidates {
+		if isExecutable(candidate) {
+			return candidate
+		}
+	}
+	return "herdr-app"
 }
 
 func isExecutable(path string) bool {
@@ -162,6 +188,12 @@ func resolveHerdr(cfg config.OpenHerdr, defaultHerdrSession string, u *url.URL, 
 			return Plan{}, fmt.Errorf("herdr focus machine %q is not allowlisted in open.herdr.machines", machine)
 		}
 	}
+	if q.Has("terminal") {
+		if q.Has("workspace") || q.Has("tab") || q.Has("pane") {
+			return Plan{}, errors.New("herdr focus terminal cannot be combined with workspace, tab, or pane")
+		}
+		return resolveHerdrTerminal(strings.TrimSpace(q.Get("terminal")), machine, rawURL, platform)
+	}
 	if workspace != "" && !workspacePattern.MatchString(workspace) {
 		return Plan{}, errors.New("herdr focus workspace ID is invalid")
 	}
@@ -231,6 +263,29 @@ func resolveHerdr(cfg config.OpenHerdr, defaultHerdrSession string, u *url.URL, 
 		herdrPane:      pane,
 		herdrApp:       app,
 		platform:       platform,
+	}, nil
+}
+
+// resolveHerdrTerminal plans a herdr-core focus. The caller has already
+// validated machine against the allowlist.
+func resolveHerdrTerminal(terminal, machine, rawURL, platform string) (Plan, error) {
+	if !terminalPattern.MatchString(terminal) {
+		return Plan{}, errors.New("herdr focus terminal ID is invalid")
+	}
+	target := terminal
+	if machine != "" && machine != "local" {
+		target = machine + "/" + terminal
+	}
+	commands := []Command{{Argv: []string{FindHerdrApp(), "do", "agent.focus", "--terminal", target}}}
+	if platform == "darwin" {
+		commands = append(commands, Command{Argv: []string{"/usr/bin/open", "-b", herdrCoreApp}})
+	}
+	return Plan{
+		Kind:     "herdr",
+		URL:      rawURL,
+		Target:   target,
+		Commands: commands,
+		platform: platform,
 	}, nil
 }
 

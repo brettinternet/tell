@@ -395,7 +395,7 @@ GNOME D-Bus-activates `tell desktop-click`, which validates the intent,
 resolves `xdg-open` or `herdr` from its own environment (or loads
 `notify.desktop.on_click` from the user's personal config under
 `$XDG_CONFIG_HOME/tell/config.yaml`, else `~/.config/tell/config.yaml`, never
-trusting shared `tell.yaml` or caller-supplied directories), strips `HERDR_*`
+trusting shared `tell.yaml` or caller-supplied directories), strips `HERDR_*` and `HC_*`
 (passing `HERDR_SOCKET_PATH` only for the `herdr` focus intent) and configured
 inbound credentials, sets `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID` so
 the opened window can take focus, runs the command (10 seconds each, output
@@ -644,7 +644,7 @@ session). Tell never launches, attaches, or switches sessions.
 herdr --session SESSION notification show TITLE --body BODY --sound none
 ```
 
-All inherited `HERDR_*` variables are removed. Herdr's parser scans message
+All inherited `HERDR_*` and `HC_*` variables are removed. Herdr's parser scans message
 argv with no escape, so Tell refuses (`not_sent/unsupported_message`) a title
 or body equal to, or starting with `=` after, `--session`, `--remote`,
 `--remote-keybindings`, or `--handoff`, and a title of `help`, `--help`, or

@@ -354,7 +354,7 @@ It checks each selected notify step, other explicitly configured routes
 Reasons include `missing_config`, `missing_urls`, `busy` (working/unknown
 agent), `blocked` (dialog), and `unattended` (desktop or alert, locked or inactive).
 Probes use the configured timeout, cap output at 1 MiB, fail closed on
-malformed output (except desktop presence, which fails open), strip `HERDR_*`,
+malformed output (except desktop presence, which fails open), strip `HERDR_*` and `HC_*`,
 and never print URLs, config, or provider output. JSON adds ordered `steps`,
 `selected_send`, Apprise `services`, desktop and alert `presence`, and desktop `provider` and `permission`.
 

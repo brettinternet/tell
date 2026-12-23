@@ -20,8 +20,8 @@ func openCommand() *urfave.Command {
 		Usage:     "Route a URL to Herdr, Slack, or a configured browser profile",
 		ArgsUsage: "[URL]",
 		Description: "Resolve and dispatch a URL using personal open.* configuration.\n" +
-			"Supports tell://herdr focus links, configured HTTPS Herdr focus links, Slack deep-link rewrites, and ordered browser/profile rules.\n\n" +
-			"Examples:\n  tell open --dry-run https://github.com/acme/repo\n  tell open 'tell://herdr?workspace=w1A&tab=w1A:t1'\n  tell open --set-default",
+			"Supports tell://herdr focus links (workspace/tab/pane or herdr-core terminal), configured HTTPS Herdr focus links, Slack deep-link rewrites, and ordered browser/profile rules.\n\n" +
+			"Examples:\n  tell open --dry-run https://github.com/acme/repo\n  tell open 'tell://herdr?workspace=w1A&tab=w1A:t1'\n  tell open 'tell://herdr?terminal=t7'\n  tell open --set-default",
 		Flags: []urfave.Flag{
 			&urfave.BoolFlag{Name: "dry-run", Usage: "Resolve the routing plan and print it without executing commands"},
 			&urfave.BoolFlag{Name: "set-default", Usage: "Register Tell.app as the default macOS handler for http, https, and tell URLs"},

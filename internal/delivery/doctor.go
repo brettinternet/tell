@@ -375,7 +375,7 @@ func (b *probeOutput) Write(p []byte) (int, error) {
 func herdrEnv() []string {
 	env := []string{}
 	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "HERDR_") {
+		if !strings.HasPrefix(entry, "HERDR_") && !strings.HasPrefix(entry, "HC_") {
 			env = append(env, entry)
 		}
 	}

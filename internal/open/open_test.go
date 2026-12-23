@@ -74,6 +74,57 @@ func TestResolveHerdrFocus(t *testing.T) {
 	})
 }
 
+func TestResolveHerdrTerminalFocus(t *testing.T) {
+	cfg := config.Open{
+		Herdr: config.OpenHerdr{
+			App:       "com.mitchellh.ghostty",
+			FocusHost: "inbox.example.com",
+			Session:   "default",
+			Machines:  []string{"work-a"},
+		},
+	}
+	herdrApp := filepath.Join(t.TempDir(), "herdr-app")
+	if err := os.WriteFile(herdrApp, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_APP_BIN_PATH", herdrApp)
+
+	for _, tc := range []struct{ url, target string }{
+		{"tell://herdr?terminal=t7", "t7"},
+		{"https://inbox.example.com/focus/herdr?terminal=t1b", "t1b"},
+		{"tell://herdr?machine=local&terminal=t7", "t7"},
+		{"tell://herdr?machine=work-a&terminal=t7", "work-a/t7"},
+	} {
+		plan, err := Resolve(cfg, "", tc.url, "darwin", nil)
+		if err != nil {
+			t.Fatalf("Resolve(%s) failed: %v", tc.url, err)
+		}
+		want := []Command{
+			{Argv: []string{herdrApp, "do", "agent.focus", "--terminal", tc.target}},
+			{Argv: []string{"/usr/bin/open", "-b", "dev.herdr.app"}},
+		}
+		if plan.Kind != "herdr" || plan.Target != tc.target || !reflect.DeepEqual(plan.Commands, want) {
+			t.Fatalf("Resolve(%s) unexpected plan: %#v", tc.url, plan)
+		}
+	}
+
+	for query, wantErr := range map[string]string{
+		"machine=evil-host&terminal=t7": "not allowlisted",
+		"terminal=":                     "terminal ID is invalid",
+		"terminal=w1A":                  "terminal ID is invalid",
+		"terminal=t7;rm":                "",
+		"terminal=t7%3Brm":              "terminal ID is invalid",
+		"terminal=work-a%2Ft7":          "terminal ID is invalid",
+		"terminal=t7&pane=w1A:p1":       "cannot be combined",
+		"terminal=t7&workspace=w1A":     "cannot be combined",
+		"terminal=t7&tab=w1A:t1":        "cannot be combined",
+	} {
+		if _, err := Resolve(cfg, "", "tell://herdr?"+query, "darwin", nil); err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Fatalf("Resolve(%s): expected error %q, got %v", query, wantErr, err)
+		}
+	}
+}
+
 func TestResolveSlackDeepLinks(t *testing.T) {
 	cfg := config.Open{
 		DefaultBrowser: "/Applications/Chromium.app",
