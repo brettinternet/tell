@@ -115,6 +115,17 @@ func TestResolveSlackDeepLinks(t *testing.T) {
 		}
 	})
 
+	t.Run("app.slack.com thread channel mismatch falls through to browser", func(t *testing.T) {
+		raw := "https://app.slack.com/client/T99999999/C88888888/thread/C77777777-1712345000.000100"
+		plan, err := Resolve(cfg, raw, "darwin")
+		if err != nil {
+			t.Fatalf("Resolve failed: %v", err)
+		}
+		if plan.Kind != "browser" {
+			t.Fatalf("expected browser fallback, got %#v", plan)
+		}
+	})
+
 	t.Run("unconfigured slack workspace falls through to browser", func(t *testing.T) {
 		raw := "https://other.slack.com/archives/C0123ABCD"
 		plan, err := Resolve(cfg, raw, "darwin")

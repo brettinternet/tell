@@ -218,7 +218,11 @@ func rewriteAppSlackURL(u *url.URL) (string, bool) {
 	}
 	var messageTS string
 	if len(segments) >= 5 && segments[3] == "thread" {
-		if _, after, ok := strings.Cut(segments[4], "-"); ok && slackTSPattern.MatchString(after) {
+		threadChannel, after, ok := strings.Cut(segments[4], "-")
+		if !ok || threadChannel != channelID {
+			return "", false
+		}
+		if slackTSPattern.MatchString(after) {
 			messageTS = after
 		}
 	}
